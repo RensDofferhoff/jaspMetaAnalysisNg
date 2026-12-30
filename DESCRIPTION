@@ -1,0 +1,67 @@
+Package: jaspMetaAnalysisNg
+Type: Package
+Title: NEO JASP Meta-Analysis Module (R NG SDK)
+Version: 0.1.0
+Authors@R: person("JASP", "Team", email = "info@jasp-stats.org", role = c("aut", "cre"))
+Description: Complete R Next-Generation port of jaspMetaAnalysis (PR #506 / RoBMA 5.0.0)
+    covering Effect Size Computation & Aggregation, Funnel/Forest/Risk-of-Bias plots,
+    Classical Univariate, Multilevel/Multivariate, Generalized (GLMM), Mantel-Haenszel/Peto,
+    WAAP-WLS, PET-PEESE, Selection Models, Prediction Performance, Meta-Analytic SEM,
+    Network Meta-Analysis, and Bayesian / Robust Bayesian Meta-Analysis (RoBMA 5.0.0)
+    with automatic content-addressed step caching, D11 token safety, and theme-free
+    Vega-Lite v6 plots via jaspGraphsNg.
+License: GPL (>= 2)
+Encoding: UTF-8
+LazyData: true
+Depends:
+    R (>= 4.1)
+Imports:
+    BayesTools (>= 0.5.0),
+    BiasedUrn,
+    CompQuadForm,
+    MASS,
+    OpenMx,
+    RoBMA (>= 5.0.0),
+    brglm2 (>= 1.1.1),
+    clubSandwich,
+    coda,
+    dfoptim,
+    dplyr,
+    jaspBayesNg,
+    jaspGraphsNg,
+    jaspNg,
+    jaspStatsNg,
+    lavaan,
+    lme4,
+    meta (>= 8.5-0),
+    metaBMA (>= 0.6.3),
+    metaSEM,
+    metafor (>= 4.8-0),
+    metamisc (>= 0.2.5),
+    minqa,
+    netmeta (>= 3.7-0),
+    nleqslv,
+    nloptr,
+    pema,
+    psych,
+    purrr,
+    rjags,
+    robvis,
+    rstan,
+    runjags,
+    sp,
+    stats,
+    stringr,
+    tibble,
+    tidyr,
+    utils,
+    weightr
+Suggests:
+    jsonlite,
+    testthat
+Config/testthat/edition: 3
+Remotes:
+    RensDofferhoff/jaspNg,
+    RensDofferhoff/jaspGraphsNg,
+    RensDofferhoff/jaspStatsNg,
+    RensDofferhoff/jaspBayesNg

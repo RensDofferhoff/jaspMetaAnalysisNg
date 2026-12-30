@@ -1,0 +1,33 @@
+{
+  "protocol_version": 2,
+  "runtime": "r-ng",
+  "runner": "r-ng",
+  "name": "jaspMetaAnalysisNg",
+  "package": "jaspMetaAnalysisNg",
+  "version": "0.1.0",
+  "minJaspVersion": "1.0.0",
+  "analyses": [
+    "EffectSizeComputation",
+    "EffectSizeAggregation",
+    "FunnelPlot",
+    "ForestPlot",
+    "RiskOfBiasPlot",
+    "ClassicalMetaAnalysis",
+    "ClassicalMetaAnalysisMultilevelMultivariate",
+    "ClassicalGeneralizedMetaAnalysis",
+    "ClassicalMantelHaenszelPeto",
+    "WaapWls",
+    "PetPeese",
+    "SelectionModels",
+    "ClassicalPredictionPerformance",
+    "MetaAnalyticSem",
+    "SemBasedMetaAnalysis",
+    "ClassicalNetworkMetaAnalysis",
+    "BayesianMetaAnalysis",
+    "BayesianMetaAnalysisDeprecated",
+    "BayesianBinomialMetaAnalysis",
+    "PenalizedMetaAnalysis",
+    "BayesianPredictionPerformance",
+    "RobustBayesianMetaAnalysis"
+  ]
+}

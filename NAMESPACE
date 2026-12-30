@@ -1,0 +1,33 @@
+export(MODULE)
+
+# Part 1 — Misc (5)
+export(meta_analysis_effect_size_computation)
+export(meta_analysis_effect_size_aggregation)
+export(meta_analysis_funnel_plot)
+export(meta_analysis_forest_plot)
+export(meta_analysis_risk_of_bias_plot)
+
+# Part 1 — Classical (6)
+export(meta_analysis_classical_meta_analysis)
+export(meta_analysis_classical_meta_analysis_multilevel_multivariate)
+export(meta_analysis_classical_generalized_meta_analysis)
+export(meta_analysis_classical_mantel_haenszel_peto)
+export(meta_analysis_waap_wls)
+export(meta_analysis_pet_peese)
+
+# Part 2 — Classical Part 2 (5)
+export(meta_analysis_selection_models)
+export(meta_analysis_classical_prediction_performance)
+export(meta_analysis_meta_analytic_sem)
+export(meta_analysis_sem_based_meta_analysis)
+export(meta_analysis_classical_network_meta_analysis)
+
+# Part 3 — Bayesian / RoBMA 5.0.0 (6)
+export(meta_analysis_bayesian_meta_analysis)
+export(meta_analysis_bayesian_meta_analysis_deprecated)
+export(meta_analysis_bayesian_binomial_meta_analysis)
+export(meta_analysis_penalized_meta_analysis)
+export(meta_analysis_bayesian_prediction_performance)
+export(meta_analysis_robust_bayesian_meta_analysis)
+
+importFrom(jaspNg, "%jasp%")
