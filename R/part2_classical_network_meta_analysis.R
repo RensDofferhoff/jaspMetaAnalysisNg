@@ -231,9 +231,8 @@ ClassicalNetworkMetaAnalysisOptions <- do.call(
 
 .nma_capture_call <- function(expr) {
   warns <- character(0)
-  res <- NULL
-  utils::capture.output(
-    res <- tryCatch(
+  res <- jaspNg::jasp_with_sandbox_guards(
+    tryCatch(
       withCallingHandlers(
         expr,
         warning = function(w) {
@@ -242,7 +241,8 @@ ClassicalNetworkMetaAnalysisOptions <- do.call(
         }
       ),
       error = function(e) list(.nma_err = conditionMessage(e))
-    )
+    ),
+    single_core = FALSE, null_device = FALSE, quiet = TRUE
   )
   list(value = res, warnings = unique(warns))
 }
@@ -758,62 +758,59 @@ nma_netheat_step <- jaspNg::jasp_step(cache = "auto") %jasp%
     if (is.null(fit$d) || fit$d <= 2L) {
       return(list(error = sprintf("The net heat plot is not available for a network with only %d designs.", fit$d %||% 0L)))
     }
-    grDevices::pdf(NULL)
-    on.exit(grDevices::dev.off(), add = TRUE)
-    res <- tryCatch({
-      rnd <- isTRUE(fit$random)
-      tp <- fit$tau.preset
-      if (!rnd && is.null(tp)) {
-        nmak <- netmeta:::nma_krahn(fit)
-        dc   <- netmeta::decomp.design(fit)
-        resd <- dc$residuals.inc.detach
-        qinc <- dc$Q.inc.design
-      } else {
-        tau  <- if (!is.null(tp)) tp else netmeta:::tau.within(fit)
-        nmak <- netmeta:::nma_krahn(fit, tau.preset = tau)
-        dc   <- netmeta::decomp.design(fit, tau.preset = tau)
-        resd <- dc$residuals.inc.detach.random.preset
-        qinc <- dc$Q.inc.design.random.preset
-      }
-      if (dc$Q.decomp["Between designs", "df"] == 0) {
-        stop("The net heat plot is not available because the network does not contain a loop of more than one design.", call. = FALSE)
-      }
-      hat <- nmak$H
-      des <- nmak$design
-      q_typ <- apply(resd, 2L, function(x) t(x) %*% solve(nmak$V) * x)
-      diff_m <- matrix(qinc, nrow = nrow(q_typ), ncol = ncol(q_typ)) - q_typ
-      dimnames(diff_m) <- list(rownames(resd), colnames(q_typ))
-      if (all(is.na(diff_m)) || length(diff_m) == 1L) {
-        stop("The net heat plot is not available because the network contains too few informative designs.", call. = FALSE)
-      }
-      t1 <- -diff_m
-      wi <- which(apply(t1, 2L, function(x) sum(is.na(x)) == nrow(t1)))
-      if (length(wi) > 0L) {
-        t1 <- t1[-wi, -wi, drop = FALSE]
-        des <- des[-wi, , drop = FALSE]
-        hat_sub <- hat[as.character(nmak$design$comparison)[-wi], -wi, drop = FALSE]
-      } else {
-        hat_sub <- hat[as.character(des$comparison), , drop = FALSE]
-      }
-      dists <- stats::dist(t1, method = "manhattan") + stats::dist(t(t1), method = "manhattan")
-      if (length(dists) == 0L) stop("Too few informative designs for net heat plot.", call. = FALSE)
-      ord <- stats::hclust(dists)$order
-      lbls <- ifelse(
-        des$narms[ord] > 2L,
-        sprintf("%s (%s)", as.character(des$comparison)[ord], as.character(des$design)[ord]),
-        as.character(des$comparison)[ord]
-      )
-      list(error = NULL, t1 = t1[ord, ord, drop = FALSE], size = abs(hat_sub[ord, ord, drop = FALSE]), labels = lbls)
-    }, error = function(e) list(error = conditionMessage(e)))
-    res
+    jaspNg::jasp_with_sandbox_guards({
+      tryCatch({
+        rnd <- isTRUE(fit$random)
+        tp <- fit$tau.preset
+        if (!rnd && is.null(tp)) {
+          nmak <- netmeta:::nma_krahn(fit)
+          dc   <- netmeta::decomp.design(fit)
+          resd <- dc$residuals.inc.detach
+          qinc <- dc$Q.inc.design
+        } else {
+          tau  <- if (!is.null(tp)) tp else netmeta:::tau.within(fit)
+          nmak <- netmeta:::nma_krahn(fit, tau.preset = tau)
+          dc   <- netmeta::decomp.design(fit, tau.preset = tau)
+          resd <- dc$residuals.inc.detach.random.preset
+          qinc <- dc$Q.inc.design.random.preset
+        }
+        if (dc$Q.decomp["Between designs", "df"] == 0) {
+          stop("The net heat plot is not available because the network does not contain a loop of more than one design.", call. = FALSE)
+        }
+        hat <- nmak$H
+        des <- nmak$design
+        q_typ <- apply(resd, 2L, function(x) t(x) %*% solve(nmak$V) * x)
+        diff_m <- matrix(qinc, nrow = nrow(q_typ), ncol = ncol(q_typ)) - q_typ
+        dimnames(diff_m) <- list(rownames(resd), colnames(q_typ))
+        if (all(is.na(diff_m)) || length(diff_m) == 1L) {
+          stop("The net heat plot is not available because the network contains too few informative designs.", call. = FALSE)
+        }
+        t1 <- -diff_m
+        wi <- which(apply(t1, 2L, function(x) sum(is.na(x)) == nrow(t1)))
+        if (length(wi) > 0L) {
+          t1 <- t1[-wi, -wi, drop = FALSE]
+          des <- des[-wi, , drop = FALSE]
+          hat_sub <- hat[as.character(nmak$design$comparison)[-wi], -wi, drop = FALSE]
+        } else {
+          hat_sub <- hat[as.character(des$comparison), , drop = FALSE]
+        }
+        dists <- stats::dist(t1, method = "manhattan") + stats::dist(t(t1), method = "manhattan")
+        if (length(dists) == 0L) stop("Too few informative designs for net heat plot.", call. = FALSE)
+        ord <- stats::hclust(dists)$order
+        lbls <- ifelse(
+          des$narms[ord] > 2L,
+          sprintf("%s (%s)", as.character(des$comparison)[ord], as.character(des$design)[ord]),
+          as.character(des$comparison)[ord]
+        )
+        list(error = NULL, t1 = t1[ord, ord, drop = FALSE], size = abs(hat_sub[ord, ord, drop = FALSE]), labels = lbls)
+      }, error = function(e) list(error = conditionMessage(e)))
+    }, single_core = TRUE, null_device = TRUE)
   }
 
 nma_netgraph_step <- jaspNg::jasp_step(cache = "auto") %jasp%
   function(scope_res, layout_opt) {
     fit <- scope_res$std_fit %||% scope_res$fit
     if (is.null(fit)) return(list(error = "Model unavailable."))
-    grDevices::pdf(NULL)
-    on.exit(grDevices::dev.off(), add = TRUE)
     lay_args <- if (inherits(fit, "discomb") || length(fit$trts) < 3L) {
       list(start.layout = "circle", iterate = FALSE)
     } else {
@@ -825,7 +822,10 @@ nma_netgraph_step <- jaspNg::jasp_step(cache = "auto") %jasp%
         list(start.layout = "circle", iterate = FALSE)
       )
     }
-    cap <- .nma_capture_call(do.call(netmeta::netgraph, c(list(fit, figure = FALSE), lay_args)))
+    cap <- jaspNg::jasp_with_sandbox_guards(
+      .nma_capture_call(do.call(netmeta::netgraph, c(list(fit, figure = FALSE), lay_args))),
+      single_core = TRUE, null_device = TRUE
+    )
     if (is.list(cap$value) && !is.null(cap$value$.nma_err)) return(list(error = cap$value$.nma_err))
     list(error = NULL, nodes = cap$value$nodes, edges = cap$value$edges)
   }
@@ -834,10 +834,11 @@ nma_funnel_step <- jaspNg::jasp_step(cache = "auto") %jasp%
   function(scope_res, order_vec) {
     fit <- scope_res$fit
     if (is.null(fit)) return(list(error = "Model unavailable."))
-    grDevices::pdf(NULL)
-    on.exit(grDevices::dev.off(), add = TRUE)
-    cap <- .nma_capture_call(
-      meta::funnel(fit, order = order_vec, pooled = if (isTRUE(fit$random)) "random" else "common")
+    cap <- jaspNg::jasp_with_sandbox_guards(
+      .nma_capture_call(
+        meta::funnel(fit, order = order_vec, pooled = if (isTRUE(fit$random)) "random" else "common")
+      ),
+      single_core = TRUE, null_device = TRUE
     )
     if (is.list(cap$value) && !is.null(cap$value$.nma_err)) return(list(error = cap$value$.nma_err))
     d <- cap$value
@@ -961,21 +962,11 @@ nma_metareg_step <- jaspNg::jasp_step(cache = "auto") %jasp%
 
 # ── 3. Native Vega-Lite v6 NMA Plot Builders (Zero ggplot2!) ──────────────────
 
-.nma_color_scale <- function(levels_vec, palette = "colorblind") {
-  lvls <- as.character(levels_vec)
-  pal <- tryCatch(
-    jaspGraphsNg::jg_resolve_discrete_palette(palette, n = max(1L, length(lvls))),
-    error = function(e) c("#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9")[seq_len(max(1L, length(lvls)))]
-  )
-  jaspGraphsNg::vl_scale(domain = as.list(lvls), range = as.list(as.character(pal[seq_len(length(lvls))])))
-}
-
 .nma_plot_network_vl6 <- function(fit, graph_res, opts, title = "Network Plot") {
   trts <- fit$trts
   nd_mat <- graph_res$nodes
   ed_mat <- graph_res$edges
 
-  # Node sizes
   st_counts <- local({
     arms <- unique(data.frame(study = rep(as.character(fit$studlab), 2L),
                               trt   = c(as.character(fit$treat1), as.character(fit$treat2)),
@@ -983,39 +974,22 @@ nma_metareg_step <- jaspNg::jasp_step(cache = "auto") %jasp%
     tb <- table(factor(arms$trt, levels = trts))
     stats::setNames(as.numeric(tb), names(tb))
   })
-  sz_raw <- switch(
-    as.character(opts$network_plot_node_size %||% "equal")[1L],
-    equal           = NULL,
-    numberOfStudies = st_counts,
-    sampleSize      = fit$n.trts
-  )
-  nsz <- if (is.null(sz_raw) || length(unique(sz_raw)) <= 1L) {
-    rep(180, length(trts))
-  } else {
-    100 + 360 * (sqrt(sz_raw[trts]) - sqrt(min(sz_raw))) / max(1e-9, sqrt(max(sz_raw)) - sqrt(min(sz_raw)))
-  }
-  nsz <- pmax(40, nsz * as.numeric(opts$network_plot_size_nodes %||% 1))
+  sz_mode <- as.character(opts$network_plot_node_size %||% "equal")[1L]
+  sz_raw <- switch(sz_mode, equal = NULL, numberOfStudies = st_counts, sampleSize = fit$n.trts)
+  has_var_size <- !is.null(sz_raw) && length(unique(sz_raw[trts])) > 1L
 
   nodes <- data.frame(
+    id        = trts,
     treatment = trts,
     x         = as.numeric(nd_mat[trts, "xpos"]),
     y         = as.numeric(nd_mat[trts, "ypos"]),
-    size      = nsz,
     studies   = as.integer(st_counts[trts]),
     stringsAsFactors = FALSE
   )
+  if (has_var_size) {
+    nodes$size <- pmax(1, as.numeric(sz_raw[trts]) * as.numeric(opts$network_plot_size_nodes %||% 1))
+  }
 
-  # Radial label placement outside nodes
-  cx <- mean(nodes$x); cy <- mean(nodes$y)
-  span <- max(0.5, diff(range(nodes$x)), diff(range(nodes$y)))
-  ang <- atan2(nodes$y - cy, nodes$x - cx)
-  near_c <- sqrt((nodes$x - cx)^2 + (nodes$y - cy)^2) < 1e-6 * span
-  ang[near_c] <- pi / 2
-  off <- 0.14 * span
-  nodes$lx <- nodes$x + off * cos(ang)
-  nodes$ly <- nodes$y + off * sin(ang)
-
-  # Edges & widths
   adj <- fit$A.matrix
   ew_mode <- as.character(opts$network_plot_edge_width %||% "numberOfStudies")[1L]
   if (identical(ew_mode, "inverseStandardError") && inherits(fit, "discomb")) ew_mode <- "numberOfStudies"
@@ -1036,32 +1010,34 @@ nma_metareg_step <- jaspNg::jasp_step(cache = "auto") %jasp%
   w_mat[w_mat < 1 & w_mat > 0] <- 1
 
   edges <- data.frame(
-    t1      = as.character(ed_mat$treat1),
-    t2      = as.character(ed_mat$treat2),
-    x       = nodes$x[match(as.character(ed_mat$treat1), trts)],
-    y       = nodes$y[match(as.character(ed_mat$treat1), trts)],
-    x2      = nodes$x[match(as.character(ed_mat$treat2), trts)],
-    y2      = nodes$y[match(as.character(ed_mat$treat2), trts)],
-    studies = as.integer(ed_mat$n.stud),
-    width   = pmax(1, as.numeric(opts$network_plot_size_edges %||% 1) *
-                     w_mat[cbind(as.character(ed_mat$treat1), as.character(ed_mat$treat2))]),
+    from        = as.character(ed_mat$treat1),
+    to          = as.character(ed_mat$treat2),
+    studies     = as.integer(ed_mat$n.stud),
+    width       = pmax(1, as.numeric(opts$network_plot_size_edges %||% 1) *
+                         w_mat[cbind(as.character(ed_mat$treat1), as.character(ed_mat$treat2))]),
+    studies_str = as.character(as.integer(ed_mat$n.stud)),
     stringsAsFactors = FALSE
   )
-  edges$mx <- 0.5 * (edges$x + edges$x2)
-  edges$my <- 0.5 * (edges$y + edges$y2)
-  edges$studies_str <- as.character(edges$studies)
 
-  xlim <- range(c(nodes$x, nodes$lx)) + c(-0.22 * span, 0.22 * span)
-  ylim <- range(c(nodes$y, nodes$ly)) + c(-0.20 * span, 0.20 * span)
-  x_scale <- jaspGraphsNg::vl_scale(domain = I(as.numeric(xlim)), zero = FALSE)
-  y_scale <- jaspGraphsNg::vl_scale(domain = I(as.numeric(ylim)), zero = FALSE)
-  x_enc <- jaspGraphsNg::vl_q("x", title = NULL, scale = x_scale, axis = NULL)
-  y_enc <- jaspGraphsNg::vl_q("y", title = NULL, scale = y_scale, axis = NULL)
+  span <- max(0.5, diff(range(nodes$x)), diff(range(nodes$y)))
+  xlim <- range(nodes$x) + c(-0.26 * span, 0.26 * span)
+  ylim <- range(nodes$y) + c(-0.22 * span, 0.30 * span)
 
-  layers <- list()
-  has_multi_leg <- FALSE
+  spec <- jaspGraphsNg::jg_node_edge_graph(
+    nodes_df    = nodes,
+    edges_df    = edges,
+    directed    = FALSE,
+    node_label  = "treatment",
+    node_size   = if (has_var_size) "size" else NULL,
+    edge_weight = "width",
+    edge_label  = if (isTRUE(opts$network_plot_number_of_studies)) "studies_str" else NULL,
+    x_domain    = xlim,
+    y_domain    = ylim,
+    width       = 480L,
+    height      = 440L
+  )
 
-  # Optional multi-arm study polygon outlines / translucent fills
+  # Optional multi-arm study polygon outlines prepended underneath nodes & edges
   if (isTRUE(opts$network_plot_multi_arm_studies)) {
     ma_studs <- unique(as.character(fit$studies[fit$narms > 2L]))
     if (length(ma_studs) > 0L) {
@@ -1075,77 +1051,31 @@ nma_metareg_step <- jaspNg::jasp_step(cache = "auto") %jasp%
         data.frame(study = st, seq_i = seq_len(nrow(cr)), x = cr$x, y = cr$y, stringsAsFactors = FALSE)
       })
       poly_df <- do.call(rbind, poly_list)
-      has_multi_leg <- TRUE
       m_lvls <- unique(poly_df$study)
-      m_col <- jaspGraphsNg::vl_n(
-        "study",
-        title  = "Multi-arm Study",
-        scale  = .nma_color_scale(m_lvls, "colorblind"),
-        legend = jaspGraphsNg::vl_legend(title = "Multi-arm Study", orient = "right")
-      )
-      layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(poly_df) |>
+      poly_layer <- jaspGraphsNg::vl_chart(poly_df) |>
         jaspGraphsNg::vl_mark_line(strokeWidth = 2.5, opacity = 0.55, strokeDash = c(4, 3), clip = TRUE) |>
-        jaspGraphsNg::vl_encode(x = x_enc, y = y_enc, color = m_col, order = jaspGraphsNg::vl_q("seq_i"))
-    }
-  }
-
-  # Direct comparison edges
-  if (nrow(edges) > 0L) {
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(edges) |>
-      jaspGraphsNg::vl_mark_rule(opacity = 0.72, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        x           = x_enc,
-        y           = y_enc,
-        x2          = jaspGraphsNg::vl_field("x2"),
-        y2          = jaspGraphsNg::vl_field("y2"),
-        strokeWidth = jaspGraphsNg::vl_q("width", legend = NULL, scale = jaspGraphsNg::vl_scale(range = c(1.2, 8.5))),
-        tooltip     = list(
-          jaspGraphsNg::vl_tooltip("t1:N", title = "Treatment 1"),
-          jaspGraphsNg::vl_tooltip("t2:N", title = "Treatment 2"),
-          jaspGraphsNg::vl_tooltip("studies:Q", title = "Studies")
-        )
-      )
-    if (isTRUE(opts$network_plot_number_of_studies)) {
-      layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(edges) |>
-        jaspGraphsNg::vl_mark_text(fontSize = max(9, round(10 * as.numeric(opts$network_plot_size_text %||% 1))),
-                                   fontWeight = "bold", dy = -6, clip = TRUE) |>
         jaspGraphsNg::vl_encode(
-          x    = jaspGraphsNg::vl_q("mx", title = NULL, scale = x_scale, axis = NULL),
-          y    = jaspGraphsNg::vl_q("my", title = NULL, scale = y_scale, axis = NULL),
-          text = jaspGraphsNg::vl_text("studies_str")
+          x     = jaspGraphsNg::vl_q("x", axis = NULL, scale = jaspGraphsNg::vl_scale(domain = xlim, zero = FALSE, nice = FALSE)),
+          y     = jaspGraphsNg::vl_q("y", axis = NULL, scale = jaspGraphsNg::vl_scale(domain = ylim, zero = FALSE, nice = FALSE)),
+          color = jaspGraphsNg::vl_n(
+            "study",
+            title  = "Multi-arm Study",
+            scale  = jaspGraphsNg::jg_discrete_color_scale(m_lvls, "colorblind"),
+            legend = jaspGraphsNg::vl_legend(title = "Multi-arm Study", orient = "right")
+          ),
+          order = jaspGraphsNg::vl_q("seq_i")
         )
+      raw_spec <- unclass(spec)
+      pl_child <- unclass(poly_layer)
+      pl_child[["$schema"]] <- NULL
+      raw_spec$layer <- I(c(list(pl_child), unclass(raw_spec$layer)))
+      spec <- structure(raw_spec, class = "jasp_vl_spec") |>
+        jaspGraphsNg::vl_resolve_scale(color = "shared") |>
+        jaspGraphsNg::vl_resolve_legend(color = "shared")
     }
   }
 
-  # Treatment nodes + radial labels
-  layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(nodes) |>
-    jaspGraphsNg::vl_mark_circle(opacity = 0.9, clip = TRUE) |>
-    jaspGraphsNg::vl_encode(
-      x       = x_enc,
-      y       = y_enc,
-      size    = jaspGraphsNg::vl_q("size", legend = NULL, scale = jaspGraphsNg::vl_scale(range = c(90, 480))),
-      tooltip = list(
-        jaspGraphsNg::vl_tooltip("treatment:N", title = "Treatment"),
-        jaspGraphsNg::vl_tooltip("studies:Q",   title = "Studies")
-      )
-    )
-  layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(nodes) |>
-    jaspGraphsNg::vl_mark_text(fontSize = max(10, round(12 * as.numeric(opts$network_plot_size_text %||% 1))),
-                               fontWeight = "bold", clip = TRUE) |>
-    jaspGraphsNg::vl_encode(
-      x    = jaspGraphsNg::vl_q("lx", title = NULL, scale = x_scale, axis = NULL),
-      y    = jaspGraphsNg::vl_q("ly", title = NULL, scale = y_scale, axis = NULL),
-      text = jaspGraphsNg::vl_text("treatment")
-    )
-
-  spec <- jaspGraphsNg::vl_layer(layers) |>
-    jaspGraphsNg::vl_properties(width = 480L, height = 440L, title = title)
-  if (has_multi_leg) {
-    spec <- spec |>
-      jaspGraphsNg::vl_resolve_scale(color = "shared") |>
-      jaspGraphsNg::vl_resolve_legend(color = "shared")
-  }
-  spec
+  jaspGraphsNg::vl_properties(spec, title = title)
 }
 
 .nma_plot_rankogram_vl6 <- function(rankogram, cumulative = FALSE, title = "Rankogram") {
@@ -1165,36 +1095,28 @@ nma_metareg_step <- jaspNg::jasp_step(cache = "auto") %jasp%
   col_enc <- jaspGraphsNg::vl_n(
     "treatment",
     title  = "Treatment",
-    sort   = as.list(trts),
-    scale  = .nma_color_scale(trts, "colorblind"),
+    sort   = I(trts),
+    scale  = jaspGraphsNg::jg_discrete_color_scale(trts, "colorblind"),
     legend = jaspGraphsNg::vl_legend(title = "Treatment", orient = "right")
   )
 
   if (isTRUE(cumulative)) {
-    x_enc <- jaspGraphsNg::vl_q("rank", title = "Rank",
-                                scale = jaspGraphsNg::vl_scale(domain = I(c(1, n_ranks))),
-                                axis = jaspGraphsNg::vl_axis(tickMinStep = 1))
-    y_enc <- jaspGraphsNg::vl_q("probability", title = "Cumulative Probability",
-                                scale = jaspGraphsNg::vl_scale(domain = I(c(0, 1))))
     return(
-      jaspGraphsNg::vl_layer(
-        jaspGraphsNg::vl_chart(df) |>
-          jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
-          jaspGraphsNg::vl_encode(x = x_enc, y = y_enc, color = col_enc, order = jaspGraphsNg::vl_q("rank")),
-        jaspGraphsNg::vl_chart(df) |>
-          jaspGraphsNg::vl_mark_circle(size = 45, clip = TRUE) |>
-          jaspGraphsNg::vl_encode(
-            x = x_enc, y = y_enc, color = col_enc,
-            tooltip = list(
-              jaspGraphsNg::vl_tooltip("treatment:N", title = "Treatment"),
-              jaspGraphsNg::vl_tooltip("rank:Q", title = "Rank"),
-              jaspGraphsNg::vl_tooltip("probability:Q", title = "Cumulative Prob.", format = ".3f")
-            )
-          )
-      ) |>
-        jaspGraphsNg::vl_resolve_scale(color = "shared") |>
-        jaspGraphsNg::vl_resolve_legend(color = "shared") |>
-        jaspGraphsNg::vl_properties(width = 480L, height = 340L, title = title)
+      jaspGraphsNg::jg_curve_with_bands(
+        df          = df,
+        x           = "rank",
+        y           = "probability",
+        group       = "treatment",
+        points_df   = df,
+        x_label     = "Rank",
+        y_label     = "Cumulative Probability",
+        group_label = "Treatment",
+        group_order = trts,
+        x_scale     = jaspGraphsNg::vl_scale(domain = c(1, n_ranks)),
+        y_scale     = jaspGraphsNg::vl_scale(domain = c(0, 1)),
+        width       = 480L,
+        height      = 340L
+      ) |> jaspGraphsNg::vl_properties(title = title)
     )
   }
 
@@ -1204,7 +1126,7 @@ nma_metareg_step <- jaspNg::jasp_step(cache = "auto") %jasp%
     jaspGraphsNg::vl_mark_bar(clip = TRUE) |>
     jaspGraphsNg::vl_encode(
       x     = jaspGraphsNg::vl_o("rank", title = "Rank"),
-      y     = jaspGraphsNg::vl_q("probability", title = "Probability", scale = jaspGraphsNg::vl_scale(domain = I(c(0, y_max)))),
+      y     = jaspGraphsNg::vl_q("probability", title = "Probability", scale = jaspGraphsNg::vl_scale(domain = c(0, y_max))),
       color = col_enc,
       tooltip = list(
         jaspGraphsNg::vl_tooltip("treatment:N", title = "Treatment"),
@@ -1552,7 +1474,7 @@ meta_analysis_classical_network_meta_analysis <- jaspNg::jasp_analysis(
         l_pi       = if (any_pi && .nma_has_pi(f)) ma_apply_transform(f$lower.predict[idx], t_name) else NA_real_,
         u_pi       = if (any_pi && .nma_has_pi(f)) ma_apply_transform(f$upper.predict[idx], t_name) else NA_real_,
         stat       = as.numeric(f[[paste0("statistic.", el)]][idx]),
-        df         = if (.nma_is_test_fit(f)) as.integer(round(f$df.Q)) else NA_integer_,
+        df         = if (.nma_is_test_fit(f)) jaspNg::jasp_cell_int(f$df.Q) %||% NA_integer_ else NA_integer_,
         pval       = as.numeric(f[[paste0("pval.", el)]][idx]),
         stringsAsFactors = FALSE
       )

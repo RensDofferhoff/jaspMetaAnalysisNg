@@ -205,9 +205,10 @@ ma_build_random_structure <- function(df_safe, opts_plain, amap, slots = list())
       } else {
         loc <- map_v(sp$location_identifier)
         dmat <- NULL
-        if (!is.null(slots[["distanceMatrix"]])) {
+        dist_ds <- jaspNg::jasp_resolve_dataset(slots, slot = "distanceMatrix", fallback_first = FALSE)
+        if (!is.null(dist_ds)) {
           dmat <- ma_read_matrix_slot(
-            slots[["distanceMatrix"]],
+            dist_ds,
             cols         = sp$distance_matrix_columns %||% character(0),
             row_name_col = sp$distance_matrix_row_names,
             named        = TRUE,
@@ -227,9 +228,10 @@ ma_build_random_structure <- function(df_safe, opts_plain, amap, slots = list())
       }
     } else if (identical(tp, "knownCorrelation")) {
       outer <- map_v(sp$grouping_factor)
-      cmat <- if (!is.null(slots[["correlationMatrix"]])) {
+      corr_ds <- jaspNg::jasp_resolve_dataset(slots, slot = "correlationMatrix", fallback_first = FALSE)
+      cmat <- if (!is.null(corr_ds)) {
         ma_read_matrix_slot(
-          slots[["correlationMatrix"]],
+          corr_ds,
           cols         = sp$correlation_matrix_columns %||% character(0),
           row_name_col = sp$correlation_matrix_row_names,
           named        = TRUE,
@@ -608,10 +610,7 @@ ma_compute_diagnostics_step <- jaspNg::jasp_step(cache = "auto") %jasp%
 
     if (isTRUE(do_baujat) && !isTRUE(scope_res$is_mv) && !isTRUE(scope_res$has_scale_reg)) {
       out$baujat <- tryCatch({
-        tf <- tempfile(fileext = ".pdf")
-        grDevices::pdf(tf)
-        on.exit({ grDevices::dev.off(); unlink(tf) }, add = TRUE)
-        bj <- metafor::baujat(fit)
+        bj <- jaspNg::jasp_with_sandbox_guards(metafor::baujat(fit), single_core = FALSE, null_device = TRUE)
         data.frame(x = as.numeric(bj$x), y = as.numeric(bj$y), ids = as.integer(bj$ids))
       }, error = function(e) NULL)
     }
@@ -753,7 +752,7 @@ ma_compute_emm_for_var_step <- jaspNg::jasp_step(cache = "auto") %jasp%
     }
     con_df <- if (length(c_rows) > 0L) do.call(rbind, c_rows) else data.frame()
     if (nrow(con_df) > 0L && !identical(p_adj_method, "none")) {
-      con_df$pval <- stats::p.adjust(con_df$pval, method = p_adj_method)
+      con_df$pval <- jaspStatsNg::js_p_adjust(con_df$pval, method = p_adj_method)
     }
 
     list(emm = emm_df, contrasts = con_df, error = NULL)
@@ -1999,9 +1998,10 @@ ma_emit_classical_report <- function(report, data, opts, scope_fits, analysis_ty
     pos <- match(rids_all, base_rids)
     ok <- !is.na(pos)
     out_v[pos[ok]] <- vals_by_rid[ok]
-    report$output_column(
-      key = key, name = paste0(pfx_str, label),
-      values = out_v, target = data, column_type = "scale", row_ids = base_rids
+    jaspNg::jasp_emit_output_column(
+      report = report, target = data, key = key, name = label,
+      values = out_v, row_ids = base_rids, column_type = "scale",
+      prefix = if (nzchar(pfx_str)) pfx_str else NULL
     )
   }
 

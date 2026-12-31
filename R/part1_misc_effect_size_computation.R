@@ -132,14 +132,6 @@ EffectSizeComputationOptions <- jaspNg::jasp_options(
   ma_to_numeric(df[[var_name]])
 }
 
-.esc_extract_ci_pair <- function(ci_opt) {
-  if (is.null(ci_opt) || length(ci_opt) == 0L) return(character(0))
-  p1 <- ci_opt[[1L]]
-  cols <- as.character(unlist(p1, use.names = FALSE))
-  cols <- cols[!is.na(cols) & nzchar(cols)]
-  if (length(cols) >= 2L) cols[1:2] else character(0)
-}
-
 .esc_collect_step_cols <- function(vrow) {
   cand <- c(
     vrow$group1_outcome_plus, vrow$time1_outcome_plus, vrow$outcome_plus_plus,
@@ -158,7 +150,7 @@ EffectSizeComputationOptions <- jaspNg::jasp_options(
     vrow$t_statistic, vrow$f_statistic, vrow$semipartial_correlation, vrow$p_value,
     vrow$effect_size, vrow$standard_error, vrow$sampling_variance,
     vrow$sampling_variance_type_mixed, vrow$subset,
-    .esc_extract_ci_pair(vrow$confidence_interval)
+    ma_extract_pair_cols(vrow$confidence_interval)
   )
   cand <- as.character(unlist(cand, use.names = FALSE))
   unique(cand[!is.na(cand) & nzchar(cand)])
@@ -269,7 +261,7 @@ EffectSizeComputationOptions <- jaspNg::jasp_options(
                      ci = g("homozygous_recessive_alleles"))
     }
   } else if (design == "reportedEffectSizes") {
-    ci_pair <- .esc_extract_ci_pair(vrow$confidence_interval)
+    ci_pair <- ma_extract_pair_cols(vrow$confidence_interval)
     yi  <- g("effect_size")
     sei <- g("standard_error")
     vi  <- g("sampling_variance")
@@ -310,7 +302,7 @@ esc_compute_single_step <- jaspNg::jasp_step(cache = "auto", max_rows = 500000L)
       has_es <- ma_nonempty_str(vrow_plain$effect_size)
       has_var <- ma_nonempty_str(vrow_plain$standard_error) ||
         ma_nonempty_str(vrow_plain$sampling_variance) ||
-        length(.esc_extract_ci_pair(vrow_plain$confidence_interval)) == 2L
+        length(ma_extract_pair_cols(vrow_plain$confidence_interval)) == 2L
       if (!has_es && !has_var) {
         return(list(yi = rep(NA_real_, n), vi = rep(NA_real_, n), measure = rep(NA_character_, n),
                     row_ids = rids, error = NULL, ran = FALSE))
@@ -493,49 +485,53 @@ meta_analysis_effect_size_computation <- jaspNg::jasp_analysis(
   # Emit computed columns to active dataset when any effect sizes were computed
   if (total_computed > 0L) {
     es_name <- if (ma_nonempty_str(opts$computed_columns_names_effect_size)) opts$computed_columns_names_effect_size else "computed effect size"
-    report$output_column(
+    jaspNg::jasp_emit_output_column(
+      report      = report,
+      target      = data,
       key         = "computed_effect_size",
       name        = es_name,
       values      = as.numeric(yi_out),
-      target      = data,
-      column_type = "scale",
       row_ids     = row_ids,
+      column_type = "scale",
       description = "Effect sizes computed via metafor::escalc()"
     )
 
     if (isTRUE(opts$compute_sampling_variance)) {
       v_name <- if (ma_nonempty_str(opts$computed_columns_names_sampling_variance)) opts$computed_columns_names_sampling_variance else "computed sampling variance"
-      report$output_column(
+      jaspNg::jasp_emit_output_column(
+        report      = report,
+        target      = data,
         key         = "computed_sampling_variance",
         name        = v_name,
         values      = as.numeric(vi_out),
-        target      = data,
-        column_type = "scale",
         row_ids     = row_ids,
+        column_type = "scale",
         description = "Sampling variances computed via metafor::escalc()"
       )
     } else {
       se_name <- if (ma_nonempty_str(opts$computed_columns_names_standard_error)) opts$computed_columns_names_standard_error else "computed standard error"
-      report$output_column(
+      jaspNg::jasp_emit_output_column(
+        report      = report,
+        target      = data,
         key         = "computed_standard_error",
         name        = se_name,
         values      = sqrt(as.numeric(vi_out)),
-        target      = data,
-        column_type = "scale",
         row_ids     = row_ids,
+        column_type = "scale",
         description = "Standard errors computed via metafor::escalc()"
       )
     }
 
     type_name <- if (ma_nonempty_str(opts$computed_columns_names_effect_size_type)) opts$computed_columns_names_effect_size_type else "computed effect size type"
     lvls_m <- unique(meas_out[!is.na(meas_out)])
-    report$output_column(
+    jaspNg::jasp_emit_output_column(
+      report      = report,
+      target      = data,
       key         = "computed_effect_size_type",
       name        = type_name,
       values      = factor(meas_out, levels = lvls_m),
-      target      = data,
-      column_type = "nominal",
       row_ids     = row_ids,
+      column_type = "nominal",
       description = "Effect size measure type used per row"
     )
   }

@@ -92,7 +92,7 @@ p3_predperf_bayes_fit_step <- jaspNg::jasp_step(function(view, opts_plain) {
   get_num <- function(col) {
     if (ma_nonempty_str(col) && col %in% names(df)) ma_to_numeric(df[[col]]) else NULL
   }
-  ci_pair <- .p3_mb_extract_ci_pair(opts_plain$effect_size_ci)
+  ci_pair <- ma_extract_pair_cols(opts_plain$effect_size_ci)
   es  <- get_num(opts_plain$effect_size)
   se  <- get_num(opts_plain$effect_size_se)
   lb  <- if (length(ci_pair) == 2L) get_num(ci_pair[1L]) else NULL
@@ -179,7 +179,7 @@ p3_predperf_bayes_fit_step <- jaspNg::jasp_step(function(view, opts_plain) {
         function(z) z
       }
 
-      chains_plain <- lapply(fit$fit$mcmc, function(m) as.matrix(m))
+      draws_arr <- jaspBayesNg::jb_extract_draws_array(fit$fit)
 
       list(
         error       = NULL,
@@ -199,7 +199,7 @@ p3_predperf_bayes_fit_step <- jaspNg::jasp_step(function(view, opts_plain) {
         o_vec       = ov,
         row_ids     = rids_c,
         comp_mask   = comp,
-        mcmc_chains = chains_plain,
+        draws       = draws_arr,
         jags_method = as.character(fit$fit$method %||% "rjags")[1L]
       )
     }),
@@ -211,59 +211,23 @@ p3_predperf_bayes_fit_step <- jaspNg::jasp_step(function(view, opts_plain) {
 .p3_pp_fat_plot <- function(fat_fit, method_label) {
   xval <- as.numeric(fat_fit$model$data[, "y"])
   yval <- as.numeric(fat_fit$model$data[, "x"])
-  is_rev <- fat_fit$method %in% c("E-UW", "E-FIV", "P-FPV", "D-FIV", "D-FAV")
-  ylab <- if (fat_fit$method %in% c("E-UW", "E-FIV")) {
-    "Standard Error"
-  } else if (fat_fit$method %in% c("M-FIV", "M-FPV", "P-FPV")) {
-    "Sample Size / Precision"
-  } else {
-    "Total Events / Precision"
-  }
-
   ok <- is.finite(xval) & is.finite(yval)
-  pts <- data.frame(x = xval[ok], y = yval[ok])
-  yr <- range(pts$y)
+  pts <- data.frame(effect = xval[ok], yval = yval[ok])
+  yr <- range(pts$yval)
   yg <- seq(min(0, yr[1L]), yr[2L] * 1.05, length.out = 60L)
-  nd <- data.frame(x = yg)
-  pr <- stats::predict(fat_fit$model, newdata = nd, se.fit = TRUE)
+  pr <- stats::predict(fat_fit$model, newdata = data.frame(x = yg), se.fit = TRUE)
   tcrit <- stats::qt(0.95, df = max(1L, as.integer(fat_fit$df)))
-  reg_df <- data.frame(
-    y = yg,
-    fit = as.numeric(pr$fit),
-    lo  = as.numeric(pr$fit - tcrit * pr$se.fit),
-    hi  = as.numeric(pr$fit + tcrit * pr$se.fit)
+  band <- data.frame(
+    yval = yg,
+    mean = as.numeric(pr$fit),
+    lo   = as.numeric(pr$fit - tcrit * pr$se.fit),
+    hi   = as.numeric(pr$fit + tcrit * pr$se.fit)
   )
-
-  y_scale <- jaspGraphsNg::vl_scale(reverse = is_rev, zero = FALSE)
-  x_enc <- jaspGraphsNg::vl_q("x", title = "Effect Size", scale = jaspGraphsNg::vl_scale(zero = FALSE))
-  y_enc <- jaspGraphsNg::vl_q("y", title = ylab, scale = y_scale)
-
-  layers <- list(
-    jaspGraphsNg::vl_chart(reg_df) |>
-      jaspGraphsNg::vl_mark_area(orient = "horizontal", opacity = 0.2, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        y  = y_enc,
-        x  = jaspGraphsNg::vl_q("lo", title = "Effect Size", scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-        x2 = jaspGraphsNg::vl_field("hi")
-      ),
-    jaspGraphsNg::vl_chart(reg_df) |>
-      jaspGraphsNg::vl_mark_line(strokeDash = c(5, 3), strokeWidth = 1.8, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        y = y_enc,
-        x = jaspGraphsNg::vl_q("fit", title = "Effect Size", scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-        order = jaspGraphsNg::vl_q("y")
-      ),
-    jaspGraphsNg::vl_chart(pts) |>
-      jaspGraphsNg::vl_mark_circle(size = 55, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(x = x_enc, y = y_enc)
-  )
-  if (!is.null(fat_fit$fema) && ma_is_finite_scalar(fat_fit$fema$b)) {
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(data.frame(ref = as.numeric(fat_fit$fema$b))) |>
-      jaspGraphsNg::vl_mark_rule(opacity = 0.7, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(x = jaspGraphsNg::vl_q("ref", title = "Effect Size", scale = jaspGraphsNg::vl_scale(zero = FALSE)))
-  }
-  jaspGraphsNg::vl_layer(layers) |>
-    jaspGraphsNg::vl_properties(width = 440L, height = 320L, title = paste0("Funnel Asymmetry: ", method_label))
+  ref_x <- if (!is.null(fat_fit$fema) && ma_is_finite_scalar(fat_fit$fema$b)) as.numeric(fat_fit$fema$b) else NA_real_
+  .cpp_plot_fat_vl6(list(
+    method    = fat_fit$method,
+    plot_data = list(pts = pts, band = band, ref_x = ref_x)
+  )) |> jaspGraphsNg::vl_properties(title = paste0("Funnel Asymmetry: ", method_label))
 }
 
 #' Bayesian Prediction Performance (`BayesianPredictionPerformance`).
@@ -275,7 +239,7 @@ meta_analysis_bayesian_prediction_performance <- jaspNg::jasp_analysis(
 ) %jasp% function(data, opts) {
   report <- jaspNg::jasp_report()
 
-  ci_pair <- .p3_mb_extract_ci_pair(opts$effect_size_ci)
+  ci_pair <- ma_extract_pair_cols(opts$effect_size_ci)
   has_es <- ma_nonempty_str(opts$effect_size) && opts$effect_size %in% data$columns
   has_se <- ma_nonempty_str(opts$effect_size_se) && opts$effect_size_se %in% data$columns
   has_ci <- length(ci_pair) == 2L && all(ci_pair %in% data$columns)
@@ -325,7 +289,7 @@ meta_analysis_bayesian_prediction_performance <- jaspNg::jasp_analysis(
       jaspNg::jasp_col("lower_pi", "Lower", "number", overtitle = "95% PI"),
       jaspNg::jasp_col("upper_pi", "Upper", "number", overtitle = "95% PI")
     ),
-    rows = ma_df_to_rows(sum_df, c("estimate", "lower_ci", "upper_ci", "lower_pi", "upper_pi")),
+    rows = sum_df,
     footnotes = c(
       sprintf("Based on %d studies.", fit$numstudies),
       sprintf("The model was estimated using MCMC (%s) with %s link function.", fit$jags_method, fit$model)
@@ -342,41 +306,49 @@ meta_analysis_bayesian_prediction_performance <- jaspNg::jasp_analysis(
   }
 
   if (isTRUE(opts$forest_plot)) {
-    st_lbls <- if (isTRUE(opts$forest_plot_labels)) study_labels else paste0(" ", seq_len(fit$numstudies))
-    f_df <- rbind(
-      data.frame(
-        label = st_lbls, est = fit$yi, l_ci = fit$yi_lci, u_ci = fit$yi_uci,
-        l_pi = NA_real_, u_pi = NA_real_, kind = "study",
-        weight = 1 / pmax(fit$theta_se^2, 1e-8), `_row_id` = fit$row_ids,
-        stringsAsFactors = FALSE, check.names = FALSE
-      ),
-      data.frame(
-        label = "Summary Estimate", est = fit$est, l_ci = fit$ci_lb, u_ci = fit$ci_ub,
-        l_pi = fit$pi_lb, u_pi = fit$pi_ub, kind = "estimate",
-        weight = NA_real_, `_row_id` = NA_integer_,
-        stringsAsFactors = FALSE, check.names = FALSE
-      )
-    )
+    st_lbls <- if (isTRUE(opts$forest_plot_labels)) {
+      make.unique(as.character(study_labels), sep = " ")
+    } else {
+      vapply(seq_len(fit$numstudies), function(i) paste(rep("\u200b", i), collapse = ""), character(1L))
+    }
     ref_v <- if (is_cs) 0.5 else 1.0
-    fp <- ma_plot_forest(
-      rows_df         = f_df,
-      effect_label    = meas_axis,
-      show_right_text = isTRUE(opts$forest_plot_estimates),
-      ref_lines       = ref_v,
-      title           = "Forest Plot"
-    )
+    pooled_arg <- if (all(is.finite(c(fit$est, fit$ci_lb, fit$ci_ub)))) {
+      list(
+        label      = "Summary Estimate",
+        estimate   = fit$est,
+        ci_lower   = fit$ci_lb,
+        ci_upper   = fit$ci_ub,
+        pred_lower = fit$pi_lb,
+        pred_upper = fit$pi_ub
+      )
+    } else {
+      NULL
+    }
+    fp <- jaspGraphsNg::jg_forest_plot(
+      labels          = st_lbls,
+      estimates       = fit$yi,
+      ci_lower        = fit$yi_lci,
+      ci_upper        = fit$yi_uci,
+      zero_line       = TRUE,
+      reference_value = ref_v,
+      value_label     = meas_axis,
+      label_title     = "",
+      interval_label  = "95% CI",
+      weights         = 1 / pmax(fit$theta_se^2, 1e-8),
+      pooled          = pooled_arg,
+      annotate        = isTRUE(opts$forest_plot_estimates)
+    ) |> jaspGraphsNg::vl_properties(title = "Forest Plot")
     report$plot("forest_plot", "Forest Plot", fp)
   }
 
-  # 3. Prior and Posterior Plots (from JAGS chains: mu.tobs vs prior_mu, bsTau vs prior_bsTau)
-  if (isTRUE(opts$prior_and_posterior_plot) && length(fit$mcmc_chains) > 0L) {
-    all_mat <- do.call(rbind, fit$mcmc_chains)
-    cn <- colnames(all_mat)
+  # 3. Prior and Posterior Plots (from JAGS draws array: mu.tobs vs prior_mu, bsTau vs prior_bsTau)
+  if (isTRUE(opts$prior_and_posterior_plot) && !is.null(fit$draws)) {
+    cn <- dimnames(fit$draws)[[3L]]
     pp_sec <- jaspNg::jasp_report()
 
     emit_jags_pp <- function(post_col, prior_col, x_lbl, id, ttl) {
       if (!(post_col %in% cn)) return(invisible(NULL))
-      post_v <- as.numeric(all_mat[, post_col])
+      post_v <- as.numeric(fit$draws[, , post_col])
       post_v <- post_v[is.finite(post_v)]
       if (length(post_v) < 2L) return(invisible(NULL))
       rr <- range(post_v)
@@ -385,29 +357,19 @@ meta_analysis_bayesian_prediction_performance <- jaspNg::jasp_analysis(
       if (identical(post_col, "bsTau")) xg <- seq(max(0, rr[1L]), rr[2L] + 0.15 * spn, length.out = 180L)
       pd <- .p3_kde_on_grid(post_v, xg)
       prd <- if (prior_col %in% cn) {
-        pv <- as.numeric(all_mat[, prior_col])
+        pv <- as.numeric(fit$draws[, , prior_col])
         pv <- pv[is.finite(pv)]
         if (length(pv) >= 2L) .p3_kde_on_grid(pv, xg) else NULL
       } else {
         NULL
       }
-      sp <- if (is.null(prd)) {
-        .p3_plot_single_posterior(
-          x = xg, posterior_density = pd,
-          point_est = mean(post_v),
-          ci_lb = unname(stats::quantile(post_v, 0.025, names = FALSE)),
-          ci_ub = unname(stats::quantile(post_v, 0.975, names = FALSE)),
-          x_label = x_lbl, title = ttl
-        )
-      } else {
-        ma_plot_prior_posterior(
-          x = xg, prior_density = prd, posterior_density = pd,
-          point_est = mean(post_v),
-          ci_lb = unname(stats::quantile(post_v, 0.025, names = FALSE)),
-          ci_ub = unname(stats::quantile(post_v, 0.975, names = FALSE)),
-          x_label = x_lbl, title = ttl
-        )
-      }
+      sp <- ma_plot_prior_posterior(
+        x = xg, prior_density = prd, posterior_density = pd,
+        point_est = mean(post_v),
+        ci_lb = unname(stats::quantile(post_v, 0.025, names = FALSE)),
+        ci_ub = unname(stats::quantile(post_v, 0.975, names = FALSE)),
+        x_label = x_lbl, title = ttl
+      )
       pp_sec$plot(id, ttl, sp)
     }
 
@@ -427,9 +389,9 @@ meta_analysis_bayesian_prediction_performance <- jaspNg::jasp_analysis(
     col_est <- if (is_cs) opts$export_computed_effect_size_c_statistic_column_name else opts$export_computed_effect_size_oe_ratio_column_name
     col_lci <- if (is_cs) opts$export_computed_effect_size_c_statistic_l_ci_column_name else opts$export_computed_effect_size_oe_ratio_l_ci_column_name
     col_uci <- if (is_cs) opts$export_computed_effect_size_c_statistic_u_ci_column_name else opts$export_computed_effect_size_oe_ratio_u_ci_column_name
-    if (ma_nonempty_str(col_est)) report$output_column("est", col_est, expand_v(fit$yi), column_type = "scale")
-    if (ma_nonempty_str(col_lci)) report$output_column("lci", col_lci, expand_v(fit$yi_lci), column_type = "scale")
-    if (ma_nonempty_str(col_uci)) report$output_column("uci", col_uci, expand_v(fit$yi_uci), column_type = "scale")
+    if (ma_nonempty_str(col_est)) jaspNg::jasp_emit_output_column(report, data, "est", col_est, expand_v(fit$yi), column_type = "scale")
+    if (ma_nonempty_str(col_lci)) jaspNg::jasp_emit_output_column(report, data, "lci", col_lci, expand_v(fit$yi_lci), column_type = "scale")
+    if (ma_nonempty_str(col_uci)) jaspNg::jasp_emit_output_column(report, data, "uci", col_uci, expand_v(fit$yi_uci), column_type = "scale")
   }
 
   # 5. Funnel Plot Asymmetry Tests & Plots
@@ -478,7 +440,7 @@ meta_analysis_bayesian_prediction_performance <- jaspNg::jasp_analysis(
           jaspNg::jasp_col("df",     "df",          "int"),
           jaspNg::jasp_col("p",      "p",           "pvalue")
         ),
-        rows      = ma_df_to_rows(fat_df, c("method", "t", "df", "p")),
+        rows      = fat_df,
         footnotes = fat_notes
       )
 
@@ -495,16 +457,16 @@ meta_analysis_bayesian_prediction_performance <- jaspNg::jasp_analysis(
 
   # 6. MCMC Diagnostics Plots (Running Means, Autocorrelation, Gelman-Rubin)
   want_diag <- isTRUE(opts$diagnostics_rm_plot) || isTRUE(opts$diagnostics_ac_plot) || isTRUE(opts$diagnostics_gelman_rubin_plot)
-  if (want_diag && length(fit$mcmc_chains) > 0L) {
+  if (want_diag && !is.null(fit$draws)) {
     diag_sec <- jaspNg::jasp_report()
-    cn <- colnames(fit$mcmc_chains[[1L]])
+    cn <- dimnames(fit$draws)[[3L]]
     diag_pars <- intersect(c("mu.tobs", "bsTau"), cn)
     par_lbls <- c(mu.tobs = "\u03bc", bsTau = "\u03c4")
-    nc <- length(fit$mcmc_chains)
+    nc <- dim(fit$draws)[2L]
 
     for (dp in diag_pars) {
       lbl <- unname(par_lbls[dp])
-      cmat <- do.call(cbind, lapply(fit$mcmc_chains, function(m) as.numeric(m[, dp])))
+      cmat <- matrix(fit$draws[, , dp], nrow = dim(fit$draws)[1L], ncol = nc)
 
       if (isTRUE(opts$diagnostics_rm_plot)) {
         ni <- nrow(cmat)
@@ -516,17 +478,12 @@ meta_analysis_bayesian_prediction_performance <- jaspNg::jasp_analysis(
         })
         rm_df <- do.call(rbind, rm_rows)
         ch_lvls <- paste("Chain", seq_len(nc))
-        col_c <- jaspGraphsNg::vl_n("chain", title = "Chain", scale = .ma_color_scale(ch_lvls, "colorblind"),
-                                    legend = jaspGraphsNg::vl_legend(title = "Chain", orient = "top"))
         ttl <- paste0("Running Means: ", lbl)
-        sp_rm <- jaspGraphsNg::vl_chart(rm_df) |>
-          jaspGraphsNg::vl_mark_line(strokeWidth = 1.8, clip = TRUE) |>
-          jaspGraphsNg::vl_encode(
-            x = jaspGraphsNg::vl_q("iter", title = "Iteration"),
-            y = jaspGraphsNg::vl_q("rmean", title = paste0("Running Mean (", lbl, ")"), scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-            color = col_c, order = jaspGraphsNg::vl_q("iter")
-          ) |>
-          jaspGraphsNg::vl_properties(width = 460L, height = 280L, title = ttl)
+        sp_rm <- jaspGraphsNg::jg_curve_with_bands(
+          df = rm_df, x = "iter", y = "rmean", group = "chain",
+          x_label = "Iteration", y_label = paste0("Running Mean (", lbl, ")"),
+          group_label = "Chain", group_order = ch_lvls, width = 460L, height = 280L
+        ) |> jaspGraphsNg::vl_properties(title = ttl)
         diag_sec$plot(ma_slug_id(c("rm", dp), "p"), ttl, sp_rm)
       }
 
@@ -558,25 +515,13 @@ meta_analysis_bayesian_prediction_performance <- jaspNg::jasp_analysis(
         )
         gr_df <- gr_df[is.finite(gr_df$psrf), , drop = FALSE]
         if (nrow(gr_df) > 0L) {
-          col_s <- jaspGraphsNg::vl_n("stat", title = "Statistic",
-                                      scale = .ma_color_scale(c("Median", "97.5%"), "colorblind"),
-                                      legend = jaspGraphsNg::vl_legend(title = "Statistic", orient = "top"))
           ttl <- paste0("Gelman-Rubin: ", lbl)
-          sp_gr <- jaspGraphsNg::vl_layer(list(
-            jaspGraphsNg::vl_chart(data.frame(y1 = 1.0)) |>
-              jaspGraphsNg::vl_mark_rule(strokeDash = c(4, 4), opacity = 0.6, clip = TRUE) |>
-              jaspGraphsNg::vl_encode(y = jaspGraphsNg::vl_q("y1", title = "Shrink Factor", scale = jaspGraphsNg::vl_scale(zero = FALSE))),
-            jaspGraphsNg::vl_chart(gr_df) |>
-              jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
-              jaspGraphsNg::vl_encode(
-                x = jaspGraphsNg::vl_q("iter", title = "Last Iteration in Chain"),
-                y = jaspGraphsNg::vl_q("psrf", title = "Shrink Factor", scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-                color = col_s, order = jaspGraphsNg::vl_q("iter")
-              )
-          )) |>
-            jaspGraphsNg::vl_resolve_scale(color = "shared") |>
-            jaspGraphsNg::vl_resolve_legend(color = "shared") |>
-            jaspGraphsNg::vl_properties(width = 460L, height = 280L, title = ttl)
+          sp_gr <- jaspGraphsNg::jg_curve_with_bands(
+            df = gr_df, x = "iter", y = "psrf", group = "stat", hlines = 1.0,
+            x_label = "Last Iteration in Chain", y_label = "Shrink Factor",
+            group_label = "Statistic", group_order = c("Median", "97.5%"),
+            width = 460L, height = 280L
+          ) |> jaspGraphsNg::vl_properties(title = ttl)
           diag_sec$plot(ma_slug_id(c("gr", dp), "p"), ttl, sp_gr)
         }
       }

@@ -6,25 +6,12 @@
 
 # ── 1. D11 / CRAN Bridge Helpers (wrapping `jaspNg`) ──────────────────────────
 
-ma_bt <- function(x) jaspNg::jasp_backtick(x)
-
 ma_alias_map <- function(cols, prefix = "v") jaspNg::jasp_alias_map(cols, prefix = prefix)
 
 ma_rename_to_safe <- function(df, alias_map) jaspNg::jasp_rename_to_safe(df, alias_map)
 
 ma_decode_aliases <- function(text, alias_map, data = NULL) {
   jaspNg::jasp_decode_aliases(text, alias_map, data = data)
-}
-
-ma_safe_formula <- function(lhs = NULL, rhs_terms = character(0), alias_map = NULL,
-                            intercept = TRUE, env = baseenv()) {
-  jaspNg::jasp_safe_formula(
-    lhs       = lhs,
-    rhs_terms = rhs_terms,
-    alias_map = alias_map,
-    intercept = intercept,
-    env       = env
-  )
 }
 
 ma_to_numeric <- function(x) jaspNg::jasp_to_numeric(x)
@@ -46,25 +33,15 @@ ma_display_name <- function(data, col) {
   if (!is.null(data) && (is.environment(data) || is.list(data)) && is.function(data[["display_name"]])) {
     d <- tryCatch(data$display_name(c1), error = function(e) NULL)
     if (is.character(d) && length(d) == 1L && !is.na(d) && nzchar(d)) {
-      if (grepl("jasp_enc_hex_", d, fixed = TRUE)) {
-        dec <- tryCatch(jaspNg::decode_jasp_token(d), error = function(e) NULL)
-        if (!is.null(dec) && nzchar(dec)) return(dec)
-      }
-      return(d)
+      return(jaspNg::jasp_decode(d))
     }
   }
-  dec <- tryCatch(jaspNg::decode_jasp_token(c1), error = function(e) NULL)
-  if (!is.null(dec) && nzchar(dec)) dec else c1
+  jaspNg::jasp_decode(c1)
 }
 
 ma_slug_id <- function(x, prefix = "n") {
-  raw <- paste(as.character(unlist(x, use.names = FALSE)), collapse = "_")
-  if (grepl("jasp_enc_hex_", raw, fixed = TRUE)) {
-    dec <- tryCatch(jaspNg::decode_jasp_token(raw), error = function(e) raw)
-    if (!is.null(dec) && nzchar(dec)) raw <- dec
-  }
-  s <- tolower(gsub("[^A-Za-z0-9]+", "_", raw, perl = TRUE))
-  s <- gsub("^_+|_+$", "", s)
+  raw <- jaspNg::jasp_decode(paste(as.character(unlist(x, use.names = FALSE)), collapse = "_"))
+  s <- gsub("^_+|_+$", "", tolower(gsub("[^A-Za-z0-9]+", "_", raw, perl = TRUE)))
   if (!nzchar(s)) s <- "item"
   if (nzchar(prefix)) paste0(prefix, "_", s) else s
 }
@@ -75,26 +52,15 @@ ma_slug_id <- function(x, prefix = "n") {
 #' Works uniformly for `input_mode = "single"` (receives `jasp_dataset`) and
 #' `input_mode = "multi"` (receives named list of `jasp_dataset` objects).
 ma_extract_primary_and_slots <- function(datasets) {
-  if (is.null(datasets)) {
-    return(list(primary = NULL, slots = list()))
+  primary <- jaspNg::jasp_resolve_dataset(datasets, slot = "primary", fallback_first = FALSE) %||%
+    jaspNg::jasp_resolve_dataset(datasets, slot = "data", fallback_first = TRUE)
+  if (is.list(datasets) && !inherits(datasets, c("jasp_dataset", "jasp_dataset_view")) && length(datasets) > 0L) {
+    nms <- names(datasets)
+    pk <- if ("primary" %in% nms) "primary" else if ("data" %in% nms) "data" else nms[1L]
+    sec_keys <- setdiff(nms, pk)
+    return(list(primary = primary, slots = if (length(sec_keys) > 0L) datasets[sec_keys] else list()))
   }
-  if (inherits(datasets, "jasp_dataset")) {
-    return(list(primary = datasets, slots = list()))
-  }
-  if (is.list(datasets) && length(datasets) > 0L) {
-    primary_key <- if ("primary" %in% names(datasets)) {
-      "primary"
-    } else if ("data" %in% names(datasets)) {
-      "data"
-    } else {
-      names(datasets)[1L]
-    }
-    primary <- datasets[[primary_key]]
-    sec_keys <- setdiff(names(datasets), primary_key)
-    secondary <- if (length(sec_keys) > 0L) datasets[sec_keys] else list()
-    return(list(primary = primary, slots = secondary))
-  }
-  list(primary = NULL, slots = list())
+  list(primary = primary, slots = list())
 }
 
 #' Extract a numeric matrix from an optional secondary `jasp_dataset` slot.
@@ -129,14 +95,15 @@ ma_read_matrix_slot <- function(slot_ds,
   # Keep only columns convertible to numeric when cols not explicitly restricted
   if (length(cols) == 0L) {
     is_num <- vapply(use_cols, function(cn) {
-      v <- df[[cn]]
-      is.numeric(v) || is.integer(v) || (is.character(v) && all(is.na(v) | !is.na(suppressWarnings(as.numeric(v)))))
+      jaspNg::jasp_coerce_numeric(df[[cn]], allow_na = TRUE, allow_inf = FALSE, error_mode = "list")$ok
     }, logical(1L))
     use_cols <- use_cols[is_num]
   }
   if (length(use_cols) == 0L) return(NULL)
 
-  mat_list <- lapply(use_cols, function(cn) ma_to_numeric(df[[cn]]))
+  mat_list <- lapply(use_cols, function(cn) {
+    jaspNg::jasp_coerce_numeric(df[[cn]], label = ma_display_name(slot_ds, cn), allow_na = TRUE, allow_inf = TRUE)
+  })
   mat <- do.call(cbind, mat_list)
   cnames <- vapply(use_cols, function(cn) ma_display_name(slot_ds, cn), character(1L), USE.NAMES = FALSE)
   colnames(mat) <- cnames
@@ -167,6 +134,13 @@ ma_get_example_maire2019_distance_matrix <- function() {
 
 ma_nonempty_str <- function(x) {
   is.character(x) && length(x) == 1L && !is.na(x) && nzchar(trimws(x))
+}
+
+ma_extract_pair_cols <- function(pair_opt) {
+  if (is.null(pair_opt) || length(pair_opt) == 0L) return(character(0))
+  cols <- as.character(unlist(pair_opt[[1L]], use.names = FALSE))
+  cols <- cols[!is.na(cols) & nzchar(cols)]
+  if (length(cols) >= 2L) cols[1:2] else character(0)
 }
 
 ma_is_finite_scalar <- function(x) {
@@ -363,14 +337,6 @@ ma_format_ci <- function(est, lb, ub, digits = 2L) {
   }
 }
 
-ma_format_bf <- function(bf10, bf_type = "BF10") {
-  jaspBayesNg::jb_recode_bf(bf10, bf_type = bf_type)
-}
-
-ma_bf_header <- function(bf_type = "BF10", hypothesis = "two-sided") {
-  jaspBayesNg::jb_bf_header(bf_type = bf_type)
-}
-
 ma_clean_metafor_error <- function(err) {
   msg <- if (inherits(err, "condition")) {
     conditionMessage(err)
@@ -403,42 +369,11 @@ ma_clean_metafor_error <- function(err) {
 ma_format_coef_names <- function(coef_names, alias_map = NULL, data = NULL,
                                  factor_vars = character(0)) {
   if (length(coef_names) == 0L) return(character(0))
-  to_orig <- if (is.list(alias_map)) alias_map$to_orig else NULL
-  safe_keys <- if (!is.null(to_orig) && length(to_orig) > 0L) {
-    names(to_orig)[order(nchar(names(to_orig)), decreasing = TRUE)]
-  } else {
-    character(0)
-  }
-  orig_to_disp <- function(orig) ma_display_name(data, orig)
-
-  format_part <- function(part) {
-    if (part %in% c("intrcpt", "(Intercept)", "intercept")) return("Intercept")
-    if (identical(part, "petBias")) return("Standard error (PET)")
-    if (identical(part, "peeseBias")) return("Standard error\u00b2 (PEESE)")
-    if (length(safe_keys) > 0L) {
-      for (sk in safe_keys) {
-        if (identical(part, sk)) {
-          return(orig_to_disp(to_orig[[sk]]))
-        }
-        if (startsWith(part, sk)) {
-          rest <- substring(part, nchar(sk) + 1L)
-          orig <- to_orig[[sk]]
-          # Avoid matching v1 against v10 when rest starts with a digit AND orig is not a factor
-          if (nzchar(rest) && !(grepl("^[0-9]", rest) && !(orig %in% factor_vars) && !(sk %in% factor_vars))) {
-            return(sprintf("%s (%s)", orig_to_disp(orig), rest))
-          }
-        }
-      }
-    }
-    ma_decode_aliases(part, alias_map, data = data)
-  }
-
   vapply(as.character(coef_names), function(cn) {
     if (cn %in% c("intrcpt", "(Intercept)", "intercept")) return("Intercept")
     if (identical(cn, "petBias")) return("Standard error (PET)")
     if (identical(cn, "peeseBias")) return("Standard error\u00b2 (PEESE)")
-    parts <- strsplit(cn, ":", fixed = TRUE)[[1L]]
-    paste(vapply(parts, format_part, character(1L), USE.NAMES = FALSE), collapse = " \u273b ")
+    jaspNg::jasp_decode_model_term(cn, alias_map = alias_map, data = data, sep = " \u273b ")
   }, character(1L), USE.NAMES = FALSE)
 }
 
@@ -480,32 +415,9 @@ ma_safe_eval_metafor_ext <- function(code_str) {
 # ── 5. Table & Report Builders ────────────────────────────────────────────────
 
 ma_df_to_rows <- function(df, col_keys = names(df)) {
-  if (is.null(df) || !is.data.frame(df) || nrow(df) == 0L) return(list())
-  n <- nrow(df)
-  out <- vector("list", n)
-  for (i in seq_len(n)) {
-    row <- vector("list", length(col_keys))
-    names(row) <- col_keys
-    for (k in col_keys) {
-      if (!(k %in% names(df))) {
-        row[k] <- list(NULL)
-      } else {
-        v <- df[[k]][i]
-        if (is.factor(v)) v <- as.character(v)
-        if (is.numeric(v) && is.nan(v)) {
-          row[[k]] <- "NaN"
-        } else if (is.numeric(v) && is.infinite(v)) {
-          row[[k]] <- if (v > 0) "Inf" else "-Inf"
-        } else if (length(v) == 0L || is.na(v)) {
-          row[k] <- list(NULL)
-        } else {
-          row[[k]] <- v
-        }
-      }
-    }
-    out[[i]] <- row
-  }
-  out
+  if (is.null(df) || !is.data.frame(df) || nrow(df) == 0L) return(jaspNg::jasp_df_to_rows(NULL))
+  for (k in setdiff(col_keys, names(df))) df[[k]] <- NA
+  jaspNg::jasp_df_to_rows(df[, col_keys, drop = FALSE])
 }
 
 ma_safe_rbind <- function(dfs) {

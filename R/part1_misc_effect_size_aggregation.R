@@ -31,7 +31,7 @@ ma_build_vcov_matrix <- function(df, vi_vec, opts_plain, slots = list(),
   messages <- character(0)
 
   if (identical(vtype, "precomputed")) {
-    slot_ds <- slots[["varianceCovarianceMatrix"]]
+    slot_ds <- jaspNg::jasp_resolve_dataset(slots, slot = "varianceCovarianceMatrix", fallback_first = FALSE)
     if (is.null(slot_ds)) {
       return(list(V = NULL, ready = FALSE,
                   messages = c("Bind a dataset to the 'varianceCovarianceMatrix' slot for a precomputed variance-covariance matrix.")))
@@ -133,7 +133,7 @@ ma_build_vcov_matrix <- function(df, vi_vec, opts_plain, slots = list(),
     if (!is.null(obs_col)) {
       vargs$obs <- as.name(obs_col)
       if (identical(opts_plain$variance_covariance_matrix_construct_correlation_matrix, "correlationMatrix")) {
-        rmat <- ma_read_matrix_slot(slots[["constructCorrelationMatrix"]],
+        rmat <- ma_read_matrix_slot(jaspNg::jasp_resolve_dataset(slots, slot = "constructCorrelationMatrix", fallback_first = FALSE),
                                     cols = opts_plain$construct_correlation_matrix_columns %||% character(0),
                                     named = TRUE, check_square = TRUE)
         if (is.null(rmat)) {
@@ -150,7 +150,7 @@ ma_build_vcov_matrix <- function(df, vi_vec, opts_plain, slots = list(),
     if (!is.null(typ_col)) {
       vargs$type <- as.name(typ_col)
       if (identical(opts_plain$variance_covariance_matrix_construct_type_correlation_matrix, "correlationMatrix")) {
-        rmat2 <- ma_read_matrix_slot(slots[["constructTypeCorrelationMatrix"]],
+        rmat2 <- ma_read_matrix_slot(jaspNg::jasp_resolve_dataset(slots, slot = "constructTypeCorrelationMatrix", fallback_first = FALSE),
                                      cols = opts_plain$construct_type_correlation_matrix_columns %||% character(0),
                                      named = TRUE, check_square = TRUE)
         if (is.null(rmat2)) {
@@ -480,46 +480,30 @@ meta_analysis_effect_size_aggregation <- jaspNg::jasp_analysis(
 
   # Emit computed columns back onto the primary dataset
   es_out_nm <- if (ma_nonempty_str(opts$aggregated_column_names_effect_size)) opts$aggregated_column_names_effect_size else "aggregated effect size"
-  report$output_column(
-    key         = "aggregated_effect_size",
-    name        = es_out_nm,
-    values      = res$yi_out,
-    target      = data,
-    column_type = "scale",
-    row_ids     = res$all_rids
+  jaspNg::jasp_emit_output_column(
+    report = report, target = data, key = "aggregated_effect_size",
+    name = es_out_nm, values = res$yi_out, row_ids = res$all_rids, column_type = "scale"
   )
 
   if (isTRUE(opts$compute_sampling_variance)) {
     v_out_nm <- if (ma_nonempty_str(opts$aggregated_column_names_sampling_variance)) opts$aggregated_column_names_sampling_variance else "aggregated sampling variance"
-    report$output_column(
-      key         = "aggregated_sampling_variance",
-      name        = v_out_nm,
-      values      = res$vi_out,
-      target      = data,
-      column_type = "scale",
-      row_ids     = res$all_rids
+    jaspNg::jasp_emit_output_column(
+      report = report, target = data, key = "aggregated_sampling_variance",
+      name = v_out_nm, values = res$vi_out, row_ids = res$all_rids, column_type = "scale"
     )
   } else {
     se_out_nm <- if (ma_nonempty_str(opts$aggregated_column_names_standard_error)) opts$aggregated_column_names_standard_error else "aggregated standard error"
-    report$output_column(
-      key         = "aggregated_standard_error",
-      name        = se_out_nm,
-      values      = sqrt(res$vi_out),
-      target      = data,
-      column_type = "scale",
-      row_ids     = res$all_rids
+    jaspNg::jasp_emit_output_column(
+      report = report, target = data, key = "aggregated_standard_error",
+      name = se_out_nm, values = sqrt(res$vi_out), row_ids = res$all_rids, column_type = "scale"
     )
   }
 
   if (isTRUE(opts$add_cluster_size)) {
     k_out_nm <- if (ma_nonempty_str(opts$aggregated_column_names_cluster_size)) opts$aggregated_column_names_cluster_size else "cluster size"
-    report$output_column(
-      key         = "aggregated_cluster_size",
-      name        = k_out_nm,
-      values      = as.numeric(res$ki_out),
-      target      = data,
-      column_type = "scale",
-      row_ids     = res$all_rids
+    jaspNg::jasp_emit_output_column(
+      report = report, target = data, key = "aggregated_cluster_size",
+      name = k_out_nm, values = as.numeric(res$ki_out), row_ids = res$all_rids, column_type = "scale"
     )
   }
 

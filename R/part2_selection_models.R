@@ -303,16 +303,6 @@ SelectionModelsOptions <- do.call(
   )
 }
 
-.sm_ic_weights <- function(vals) {
-  w <- rep(NA_real_, length(vals))
-  ok <- which(is.finite(vals))
-  if (length(ok) > 0L) {
-    rel <- exp(-0.5 * (vals[ok] - min(vals[ok])))
-    w[ok] <- rel / sum(rel)
-  }
-  w
-}
-
 .sm_has_est_het <- function(fit) {
   !is.null(fit) && !isTRUE(fit$tau2.fix) && !(fit$method %in% c("FE", "EE", "CE"))
 }
@@ -653,42 +643,34 @@ sm_profile_step <- jaspNg::jasp_step(cache = "auto") %jasp%
     }
     if (length(pars) == 0L) return(list(error = "There are no free heterogeneity or selection parameters to profile.", profiles = list()))
 
-    grDevices::pdf(NULL)
-    on.exit(grDevices::dev.off(), add = TRUE)
-    out <- list()
-    for (pn in names(pars)) {
-      args <- c(list(fitted = fit, plot = FALSE, progbar = FALSE, parallel = "no", ncpus = 1L), pars[[pn]])
-      if (!inherits(fit, "rma.uni.selmodel")) args$tau2 <- NULL
-      cap <- .sm_capture(do.call(stats::profile, args))
-      if (!(is.list(cap$value) && !is.null(cap$value$.sm_err))) {
-        pr <- cap$value
-        xv <- as.numeric(pr[[1L]])
-        ll <- as.numeric(pr$ll)
-        ok <- is.finite(xv) & is.finite(ll)
-        if (sum(ok) >= 2L) {
-          mle_x <- if (identical(pn, "tau2")) as.numeric(fit$tau2) else as.numeric(fit$delta[as.integer(sub("delta", "", pn))])
-          out[[pn]] <- list(
-            df    = data.frame(x = xv[ok], ll = ll[ok]),
-            mle_x = mle_x,
-            xlab  = if (identical(pn, "tau2")) "\u03c4\u00b2" else paste0("\u03b4", sub("delta", "", pn)),
-            title = if (identical(pn, "tau2")) "Profile Likelihood: \u03c4\u00b2" else sprintf("Profile Likelihood: Selection Parameter %s", sub("delta", "", pn))
-          )
+    out <- jaspNg::jasp_with_sandbox_guards({
+      res_list <- list()
+      for (pn in names(pars)) {
+        args <- c(list(fitted = fit, plot = FALSE, progbar = FALSE, parallel = "no", ncpus = 1L), pars[[pn]])
+        if (!inherits(fit, "rma.uni.selmodel")) args$tau2 <- NULL
+        cap <- .sm_capture(do.call(stats::profile, args))
+        if (!(is.list(cap$value) && !is.null(cap$value$.sm_err))) {
+          pr <- cap$value
+          xv <- as.numeric(pr[[1L]])
+          ll <- as.numeric(pr$ll)
+          ok <- is.finite(xv) & is.finite(ll)
+          if (sum(ok) >= 2L) {
+            mle_x <- if (identical(pn, "tau2")) as.numeric(fit$tau2) else as.numeric(fit$delta[as.integer(sub("delta", "", pn))])
+            res_list[[pn]] <- list(
+              df    = data.frame(x = xv[ok], ll = ll[ok]),
+              mle_x = mle_x,
+              xlab  = if (identical(pn, "tau2")) "\u03c4\u00b2" else paste0("\u03b4", sub("delta", "", pn)),
+              title = if (identical(pn, "tau2")) "Profile Likelihood: \u03c4\u00b2" else sprintf("Profile Likelihood: Selection Parameter %s", sub("delta", "", pn))
+            )
+          }
         }
       }
-    }
+      res_list
+    }, single_core = TRUE, null_device = TRUE)
     list(error = NULL, profiles = out)
   }
 
 # ── 3. Weight-Function Curve Geometry & Vega-Lite v6 Plot Builder ─────────────
-
-.sm_color_scale <- function(levels_vec, palette = "colorblind") {
-  lvls <- as.character(levels_vec)
-  pal <- tryCatch(
-    jaspGraphsNg::jg_resolve_discrete_palette(palette, n = max(1L, length(lvls))),
-    error = function(e) c("#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9")[seq_len(max(1L, length(lvls)))]
-  )
-  jaspGraphsNg::vl_scale(domain = as.list(lvls), range = as.list(as.character(pal[seq_len(length(lvls))])))
-}
 
 .sm_extract_weight_curve_df <- function(fit, rescale_x = TRUE) {
   if (!inherits(fit, "rma.uni.selmodel")) {
@@ -798,7 +780,7 @@ sm_profile_step <- jaspNg::jasp_step(cache = "auto") %jasp%
 
   x_title <- wfd$x_title
   if (identical(wfd$mode, "stepfun")) {
-    x_scale <- jaspGraphsNg::vl_scale(domain = list(0, 1))
+    x_scale <- jaspGraphsNg::vl_scale(domain = c(0, 1))
     y_scale <- jaspGraphsNg::vl_scale(zero = TRUE)
     x_enc <- jaspGraphsNg::vl_q("x", title = x_title, scale = x_scale)
     y_enc <- jaspGraphsNg::vl_q("y", title = "Relative Selection Likelihood", scale = y_scale)
@@ -822,55 +804,23 @@ sm_profile_step <- jaspNg::jasp_step(cache = "auto") %jasp%
   }
 
   df <- wfd$df
-  x_enc <- jaspGraphsNg::vl_q("x", title = x_title, scale = jaspGraphsNg::vl_scale(zero = FALSE))
-  y_enc <- jaspGraphsNg::vl_q("y", title = "Relative Selection Likelihood", scale = jaspGraphsNg::vl_scale(zero = TRUE))
-
-  if (isTRUE(wfd$has_prec)) {
-    lvls <- unique(df$series)
-    col_enc <- jaspGraphsNg::vl_n(
-      "series",
-      title  = "Precision",
-      scale  = .sm_color_scale(lvls, "colorblind"),
-      legend = jaspGraphsNg::vl_legend(title = "Precision", orient = "bottom")
-    )
-    layers <- list()
-    df_ci <- df[is.finite(df$lo) & is.finite(df$hi) & df$hi > df$lo, , drop = FALSE]
-    if (nrow(df_ci) > 0L) {
-      layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(df_ci) |>
-        jaspGraphsNg::vl_mark_area(opacity = 0.16, clip = TRUE) |>
-        jaspGraphsNg::vl_encode(
-          x = x_enc,
-          y = jaspGraphsNg::vl_q("lo", title = "Relative Selection Likelihood", scale = jaspGraphsNg::vl_scale(zero = TRUE)),
-          y2 = jaspGraphsNg::vl_field("hi"),
-          color = col_enc
-        )
-    }
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(df) |>
-      jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(x = x_enc, y = y_enc, color = col_enc, order = jaspGraphsNg::vl_q("seq_i"))
-
-    return(jaspGraphsNg::vl_layer(layers) |>
-             jaspGraphsNg::vl_resolve_scale(color = "shared") |>
-             jaspGraphsNg::vl_resolve_legend(color = "shared") |>
-             jaspGraphsNg::vl_properties(width = 480L, height = 340L, title = title))
-  }
-
-  layers <- list()
-  df_ci <- df[is.finite(df$lo) & is.finite(df$hi) & df$hi > df$lo, , drop = FALSE]
-  if (nrow(df_ci) > 0L) {
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(df_ci) |>
-      jaspGraphsNg::vl_mark_area(opacity = 0.18, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        x = x_enc,
-        y = jaspGraphsNg::vl_q("lo", title = "Relative Selection Likelihood", scale = jaspGraphsNg::vl_scale(zero = TRUE)),
-        y2 = jaspGraphsNg::vl_field("hi")
-      )
-  }
-  layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(df) |>
-    jaspGraphsNg::vl_mark_line(strokeWidth = 2.2, clip = TRUE) |>
-    jaspGraphsNg::vl_encode(x = x_enc, y = y_enc, order = jaspGraphsNg::vl_q("seq_i"))
-
-  jaspGraphsNg::vl_layer(layers) |> jaspGraphsNg::vl_properties(width = 480L, height = 320L, title = title)
+  has_ci <- all(c("lo", "hi") %in% names(df)) && any(is.finite(df$lo) & is.finite(df$hi) & df$hi > df$lo)
+  has_prec <- isTRUE(wfd$has_prec)
+  jaspGraphsNg::jg_curve_with_bands(
+    df          = df,
+    x           = "x",
+    y           = "y",
+    group       = if (has_prec) "series" else NULL,
+    ci_lower    = if (has_ci) "lo" else NULL,
+    ci_upper    = if (has_ci) "hi" else NULL,
+    x_label     = x_title,
+    y_label     = "Relative Selection Likelihood",
+    group_label = "Precision",
+    group_order = if (has_prec) unique(df$series) else NULL,
+    y_scale     = jaspGraphsNg::vl_scale(zero = TRUE),
+    width       = 480L,
+    height      = if (has_prec) 340L else 320L
+  ) |> jaspGraphsNg::vl_properties(title = title)
 }
 
 # ── 4. Single-Candidate Reporting Helper ──────────────────────────────────────
@@ -1584,7 +1534,7 @@ meta_analysis_selection_models <- jaspNg::jasp_analysis(
         data.frame(
           model      = sprintf("Model %d", i),
           subgroup   = cr$subgroup,
-          parameters = as.integer(st[["parameters"]]),
+          parameters = jaspNg::jasp_cell_int(st[["parameters"]]) %||% NA_integer_,
           logLik     = st[["logLik"]],
           dev        = st[["dev"]],
           AIC        = st[["AIC"]],
@@ -1594,9 +1544,9 @@ meta_analysis_selection_models <- jaspNg::jasp_analysis(
         )
       })
       sdf <- do.call(rbind, s_rows)
-      sdf$weightAIC  <- .sm_ic_weights(sdf$AIC)
-      sdf$weightAICc <- .sm_ic_weights(sdf$AICc)
-      sdf$weightBIC  <- .sm_ic_weights(sdf$BIC)
+      sdf$weightAIC  <- jaspStatsNg::js_ic_weights(sdf$AIC)
+      sdf$weightAICc <- jaspStatsNg::js_ic_weights(sdf$AICc)
+      sdf$weightBIC  <- jaspStatsNg::js_ic_weights(sdf$BIC)
       comp_rows[[length(comp_rows) + 1L]] <- sdf
 
       for (i in seq_along(specs)) {
@@ -1684,13 +1634,15 @@ meta_analysis_selection_models <- jaspNg::jasp_analysis(
           if (!is.null(rv) && length(rv) == length(rr$row_ids)) {
             out_v <- rep(NA_real_, length(all_rids))
             out_v[pos[ok]] <- rv[ok]
-            report$output_column(
-              key         = ma_slug_id(paste0("res_m", i, "_", cr$subgroup), prefix = "sm"),
-              name        = sprintf("%sModel %d: %s: Residuals: Raw", pfx_str, i, cr$subgroup),
-              values      = out_v,
+            jaspNg::jasp_emit_output_column(
+              report      = report,
               target      = data,
+              key         = ma_slug_id(paste0("res_m", i, "_", cr$subgroup), prefix = "sm"),
+              name        = sprintf("Model %d: %s: Residuals: Raw", i, cr$subgroup),
+              values      = out_v,
+              row_ids     = all_rids,
               column_type = "scale",
-              row_ids     = all_rids
+              prefix      = if (nzchar(pfx_str)) pfx_str else NULL
             )
           }
         }
@@ -1699,13 +1651,15 @@ meta_analysis_selection_models <- jaspNg::jasp_analysis(
           if (!is.null(pv) && length(pv) == length(rr$row_ids)) {
             out_v <- rep(NA_real_, length(all_rids))
             out_v[pos[ok]] <- pv[ok]
-            report$output_column(
-              key         = ma_slug_id(paste0("pred_m", i, "_", cr$subgroup), prefix = "sm"),
-              name        = sprintf("%sModel %d: %s: Predicted Values: Estimate", pfx_str, i, cr$subgroup),
-              values      = out_v,
+            jaspNg::jasp_emit_output_column(
+              report      = report,
               target      = data,
+              key         = ma_slug_id(paste0("pred_m", i, "_", cr$subgroup), prefix = "sm"),
+              name        = sprintf("Model %d: %s: Predicted Values: Estimate", i, cr$subgroup),
+              values      = out_v,
+              row_ids     = all_rids,
               column_type = "scale",
-              row_ids     = all_rids
+              prefix      = if (nzchar(pfx_str)) pfx_str else NULL
             )
           }
         }

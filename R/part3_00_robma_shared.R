@@ -60,7 +60,7 @@
 
   RoBMA::RoBMA.options(max_cores = 1L, native_threads = 1L, silent = TRUE)
   runjags::runjags.options(method = "rjags", inits.warning = FALSE, silent.jags = TRUE)
-  force(expr)
+  jaspNg::jasp_with_sandbox_guards(force(expr), single_core = TRUE, null_device = TRUE)
 }
 
 .p3_robma_summary <- function(object, ...) {
@@ -666,13 +666,7 @@ p3_robma_shared_options <- function(analysis_type = c("NoBMA", "BiBMA", "RoBMA")
   term_part <- sub("\\[.*$", "", vn)
   lvl_part  <- substring(vn, nchar(term_part) + 1L)
   lvl_disp  <- if (nzchar(lvl_part)) sub("^\\[(.*)\\]$", " (\\1)", lvl_part) else ""
-
-  parts <- strsplit(term_part, ":", fixed = TRUE)[[1L]]
-  dec_parts <- vapply(parts, function(p) {
-    orig <- if (!is.null(alias_map$to_orig[[p]])) alias_map$to_orig[[p]] else p
-    ma_display_name(data, orig)
-  }, character(1L), USE.NAMES = FALSE)
-  paste0(paste(dec_parts, collapse = " \u273b "), lvl_disp)
+  paste0(jaspNg::jasp_decode_model_term(term_part, alias_map = alias_map, data = data, sep = " \u273b "), lvl_disp)
 }
 
 # ── 5. Fit-Only Option Extraction & Cached RoBMA Scope Fit Step ───────────────
@@ -958,16 +952,6 @@ p3_robma_fit_scope_step <- jaspNg::jasp_step(function(view, opts_plain, analysis
   0.5 + c(-1, 1) * lv / 2
 }
 
-.p3_robma_bf_title <- function(opts) {
-  switch(
-    as.character(opts$bayes_factor_type %||% "BF10")[1L],
-    BF10    = "Inclusion BF",
-    BF01    = "Exclusion BF",
-    LogBF10 = "log(Inclusion BF)",
-    "Inclusion BF"
-  )
-}
-
 .p3_robma_bf_bound <- function(bf_vec) {
   b <- attr(bf_vec, "bound_operator")
   if (is.null(b)) return(rep("", length(bf_vec)))
@@ -982,15 +966,8 @@ p3_robma_fit_scope_step <- jaspNg::jasp_step(function(view, opts_plain, analysis
 }
 
 .p3_robma_summarize_draws <- function(draws, probs) {
-  d <- as.numeric(draws)
-  d <- d[is.finite(d)]
-  if (length(d) == 0L) return(c(mean = NA_real_, median = NA_real_, l_ci = NA_real_, u_ci = NA_real_))
-  c(
-    mean   = mean(d),
-    median = stats::median(d),
-    l_ci   = unname(stats::quantile(d, probs[1L], names = FALSE)),
-    u_ci   = unname(stats::quantile(d, probs[2L], names = FALSE))
-  )
+  s <- jaspBayesNg::jb_summarize_posterior_draws(draws, ci_level = probs[2L] - probs[1L], interval = "equal_tailed")
+  c(mean = s$mean, median = s$median, l_ci = s$lower, u_ci = s$upper)
 }
 
 .p3_robma_compute_pooled <- function(fit, opts, conditional = FALSE) {
@@ -1146,47 +1123,6 @@ p3_robma_fit_scope_step <- jaspNg::jasp_step(function(view, opts_plain, analysis
   stats::approx(kde$x, kde$y, xout = x_grid, rule = 2)$y
 }
 
-.p3_plot_single_posterior <- function(x, posterior_density,
-                                      point_est = NULL, ci_lb = NULL, ci_ub = NULL,
-                                      x_label = "Parameter", title = NULL) {
-  df <- data.frame(x = as.numeric(x), density = as.numeric(posterior_density), stringsAsFactors = FALSE)
-  df <- df[is.finite(df$x) & is.finite(df$density), , drop = FALSE]
-  if (nrow(df) == 0L) df <- data.frame(x = c(-1, 1), density = c(0, 0))
-
-  x_enc <- jaspGraphsNg::vl_q("x", title = x_label, scale = jaspGraphsNg::vl_scale(zero = FALSE))
-  y_enc <- jaspGraphsNg::vl_q("density", title = "Density", scale = jaspGraphsNg::vl_scale(zero = TRUE))
-
-  layers <- list(
-    jaspGraphsNg::vl_chart(df) |>
-      jaspGraphsNg::vl_mark_area(opacity = 0.16, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(x = x_enc, y = y_enc),
-    jaspGraphsNg::vl_chart(df) |>
-      jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(x = x_enc, y = y_enc, order = jaspGraphsNg::vl_q("x"))
-  )
-
-  if (ma_is_finite_scalar(point_est) && ma_is_finite_scalar(ci_lb) && ma_is_finite_scalar(ci_ub)) {
-    y_bar <- max(df$density, na.rm = TRUE) * 1.06
-    ci_df <- data.frame(est = point_est, lo = ci_lb, hi = ci_ub, y = y_bar)
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(ci_df) |>
-      jaspGraphsNg::vl_mark_rule(strokeWidth = 2.2, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        x  = jaspGraphsNg::vl_q("lo", title = x_label, scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-        x2 = jaspGraphsNg::vl_field("hi"),
-        y  = jaspGraphsNg::vl_q("y", title = "Density", scale = jaspGraphsNg::vl_scale(zero = TRUE))
-      )
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(ci_df) |>
-      jaspGraphsNg::vl_mark_circle(size = 75, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        x = jaspGraphsNg::vl_q("est", title = x_label, scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-        y = jaspGraphsNg::vl_q("y", title = "Density", scale = jaspGraphsNg::vl_scale(zero = TRUE))
-      )
-  }
-
-  jaspGraphsNg::vl_layer(layers) |>
-    jaspGraphsNg::vl_properties(width = 480L, height = 340L, title = title)
-}
-
 .p3_plot_robma_prior_posterior <- function(fit, param_key, x_label,
                                            conditional = FALSE,
                                            include_prior = TRUE,
@@ -1215,17 +1151,18 @@ p3_robma_fit_scope_step <- jaspNg::jasp_step(function(view, opts_plain, analysis
   if (identical(param_key, "tau")) x_lo <- max(0, x_lo)
   x_grid <- seq(x_lo, x_hi, length.out = 200L)
 
-  # Separate spike at 0 from continuous mass for averaged distributions
+  # Separate point-mass spike at 0 from continuous density for averaged distributions
   spike_prop <- if (!isTRUE(conditional)) mean(abs(draws) <= 1e-12) else 0
   cont_draws <- if (spike_prop > 0 && spike_prop < 1) draws[abs(draws) > 1e-12] else draws
-  post_dens <- (1 - if (spike_prop < 1) spike_prop else 0) * .p3_kde_on_grid(cont_draws, x_grid)
+  post_dens <- if (spike_prop >= 1 - 1e-12) rep(0, length(x_grid)) else (1 - spike_prop) * .p3_kde_on_grid(cont_draws, x_grid)
+  post_spike <- if (!isTRUE(conditional) && spike_prop > 1e-6) list(x = 0, y = spike_prop) else NULL
 
   prior_dens <- NULL
+  prior_spike <- NULL
   if (isTRUE(include_prior)) {
     pl <- attr(raw_post, "prior_list")
     if (!is.null(pl)) {
       if (isTRUE(conditional)) {
-        # Re-normalize over non-point priors
         keep_idx <- which(!vapply(pl, function(p) BayesTools::is.prior.point(p) || BayesTools::is.prior.none(p), logical(1L)))
         if (length(keep_idx) > 0L) {
           pl_c <- pl[keep_idx]
@@ -1235,20 +1172,14 @@ p3_robma_fit_scope_step <- jaspNg::jasp_step(function(view, opts_plain, analysis
         }
       } else {
         prior_dens <- .p3_eval_prior_mixture_density(pl, x_grid)
+        pw <- attr(pl, "prior_weights")
+        if (is.null(pw) || length(pw) != length(pl)) pw <- rep(1, length(pl))
+        pw <- as.numeric(pw) / sum(as.numeric(pw))
+        is_pt <- vapply(pl, function(p) !is.null(p) && (BayesTools::is.prior.point(p) || BayesTools::is.prior.none(p)), logical(1L))
+        pt_mass <- sum(pw[is_pt])
+        if (is.finite(pt_mass) && pt_mass > 1e-6) prior_spike <- list(x = 0, y = pt_mass)
       }
     }
-  }
-
-  if (is.null(prior_dens)) {
-    return(.p3_plot_single_posterior(
-      x                 = x_grid,
-      posterior_density = post_dens,
-      point_est         = mean(draws),
-      ci_lb             = unname(stats::quantile(draws, probs[1L], names = FALSE)),
-      ci_ub             = unname(stats::quantile(draws, probs[2L], names = FALSE)),
-      x_label           = x_label,
-      title             = title
-    ))
   }
 
   ma_plot_prior_posterior(
@@ -1258,8 +1189,11 @@ p3_robma_fit_scope_step <- jaspNg::jasp_step(function(view, opts_plain, analysis
     point_est         = mean(draws),
     ci_lb             = unname(stats::quantile(draws, probs[1L], names = FALSE)),
     ci_ub             = unname(stats::quantile(draws, probs[2L], names = FALSE)),
+    ci_level          = probs[2L] - probs[1L],
     x_label           = x_label,
-    title             = title
+    title             = title,
+    prior_spike       = prior_spike,
+    posterior_spike   = post_spike
   )
 }
 
@@ -1305,7 +1239,7 @@ p3_robma_fit_scope_step <- jaspNg::jasp_step(function(view, opts_plain, analysis
     jaspGraphsNg::vl_n(
       "series",
       title  = "Curve",
-      scale  = .ma_color_scale(c("Prior", "Posterior"), "colorblind"),
+      scale  = jaspGraphsNg::jg_discrete_color_scale(c("Prior", "Posterior"), "colorblind"),
       legend = jaspGraphsNg::vl_legend(title = "Curve", orient = "top")
     )
   } else {
@@ -1358,129 +1292,29 @@ p3_robma_fit_scope_step <- jaspNg::jasp_step(function(view, opts_plain, analysis
 }
 
 .p3_plot_mcmc_trace <- function(chain_mat, param_label, title = NULL) {
-  # chain_mat: matrix [n_iter x n_chains]
   m <- as.matrix(chain_mat)
-  nc <- ncol(m)
-  ni <- nrow(m)
-  if (ni == 0L || nc == 0L) return(NULL)
-  chains_list <- lapply(seq_len(nc), function(j) as.numeric(m[, j]))
-  names(chains_list) <- paste("Chain", seq_len(nc))
-  spec <- jaspGraphsNg::jg_trace_plot(
-    chains          = chains_list,
-    parameter_label = param_label,
-    x_label         = "Iteration",
-    width           = 460L,
-    height          = 280L
-  )
+  if (nrow(m) == 0L || ncol(m) == 0L) return(NULL)
+  spec <- jaspGraphsNg::jg_trace_plot(m, parameter_label = param_label, x_label = "Iteration", width = 460L, height = 280L)
   if (!is.null(title) && nzchar(title)) spec <- jaspGraphsNg::vl_properties(spec, title = title)
   spec
 }
 
 .p3_plot_mcmc_acf <- function(chain_mat, param_label, max_lag = 25L, title = NULL) {
   m <- as.matrix(chain_mat)
-  nc <- ncol(m)
-  ni <- nrow(m)
-  if (ni < 4L || nc == 0L) return(NULL)
-  lag_max <- min(as.integer(max_lag), ni - 2L)
+  if (nrow(m) < 4L || ncol(m) == 0L || any(apply(m, 2L, function(col) !any(is.finite(col))))) return(NULL)
+  lag_max <- min(as.integer(max_lag), nrow(m) - 2L)
   if (lag_max < 1L) return(NULL)
-
-  rows <- list()
-  for (j in seq_len(nc)) {
-    v <- as.numeric(m[, j])
-    if (stats::sd(v, na.rm = TRUE) <= 1e-12) {
-      ac <- c(1, rep(0, lag_max))
-    } else {
-      ac <- as.numeric(stats::acf(v, lag.max = lag_max, plot = FALSE, na.action = stats::na.pass)$acf)
-      ac[!is.finite(ac)] <- 0
-    }
-    rows[[j]] <- data.frame(
-      lag   = seq.int(0L, length(ac) - 1L),
-      acf   = ac,
-      chain = paste("Chain", j),
-      stringsAsFactors = FALSE
-    )
-  }
-  df <- do.call(rbind, rows)
-  x_enc <- jaspGraphsNg::vl_q("lag", title = "Lag")
-  y_enc <- jaspGraphsNg::vl_q("acf", title = paste0("Autocorrelation (", param_label, ")"),
-                             scale = jaspGraphsNg::vl_scale(domain = I(c(-1, 1))))
-
-  l_line <- jaspGraphsNg::vl_chart(df) |>
-    jaspGraphsNg::vl_mark_line(strokeWidth = 1.8, clip = TRUE) |>
-    jaspGraphsNg::vl_encode(x = x_enc, y = y_enc, order = jaspGraphsNg::vl_q("lag"))
-  l_pt <- jaspGraphsNg::vl_chart(df) |>
-    jaspGraphsNg::vl_mark_circle(size = 30, clip = TRUE) |>
-    jaspGraphsNg::vl_encode(x = x_enc, y = y_enc)
-
-  if (nc >= 2L) {
-    ch_lvls <- paste("Chain", seq_len(nc))
-    col_enc <- jaspGraphsNg::vl_n(
-      "chain",
-      title  = "Chain",
-      scale  = .ma_color_scale(ch_lvls, "colorblind"),
-      legend = jaspGraphsNg::vl_legend(title = "Chain", orient = "top")
-    )
-    l_line <- jaspGraphsNg::vl_encode(l_line, color = col_enc)
-    l_pt   <- jaspGraphsNg::vl_encode(l_pt, color = col_enc)
-  }
-
-  spec <- jaspGraphsNg::vl_layer(list(
-    jaspGraphsNg::vl_chart(data.frame(y0 = 0)) |>
-      jaspGraphsNg::vl_mark_rule(strokeDash = c(4, 4), opacity = 0.5, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(y = jaspGraphsNg::vl_q("y0", title = paste0("Autocorrelation (", param_label, ")"),
-                                                     scale = jaspGraphsNg::vl_scale(domain = I(c(-1, 1))))),
-    l_line, l_pt
-  )) |>
-    jaspGraphsNg::vl_properties(width = 460L, height = 280L, title = title)
-  if (nc >= 2L) {
-    spec <- spec |>
-      jaspGraphsNg::vl_resolve_scale(color = "shared") |>
-      jaspGraphsNg::vl_resolve_legend(color = "shared")
-  }
+  spec <- jaspGraphsNg::jg_mcmc_autocorr(m, parameter_label = param_label, max_lag = lag_max, width = 460L, height = 280L)
+  if (!is.null(title) && nzchar(title)) spec <- jaspGraphsNg::vl_properties(spec, title = title)
   spec
 }
 
 .p3_plot_mcmc_density <- function(chain_mat, param_label, title = NULL) {
   m <- as.matrix(chain_mat)
-  nc <- ncol(m)
-  ni <- nrow(m)
-  if (ni < 2L || nc == 0L) return(NULL)
-  all_v <- as.numeric(m)
-  all_v <- all_v[is.finite(all_v)]
-  if (length(all_v) < 2L) return(NULL)
-  r <- range(all_v)
-  span <- diff(r)
-  if (!is.finite(span) || span <= 1e-8) span <- 1
-  xg <- seq(r[1L] - 0.1 * span, r[2L] + 0.1 * span, length.out = 160L)
-
-  rows <- lapply(seq_len(nc), function(j) {
-    data.frame(
-      x       = xg,
-      density = .p3_kde_on_grid(m[, j], xg),
-      chain   = paste("Chain", j),
-      stringsAsFactors = FALSE
-    )
-  })
-  df <- do.call(rbind, rows)
-  sp <- jaspGraphsNg::vl_chart(df) |>
-    jaspGraphsNg::vl_mark_line(strokeWidth = 1.8, clip = TRUE) |>
-    jaspGraphsNg::vl_encode(
-      x     = jaspGraphsNg::vl_q("x", title = param_label, scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-      y     = jaspGraphsNg::vl_q("density", title = "Density", scale = jaspGraphsNg::vl_scale(zero = TRUE)),
-      order = jaspGraphsNg::vl_q("x")
-    ) |>
-    jaspGraphsNg::vl_properties(width = 460L, height = 280L, title = title)
-  if (nc >= 2L) {
-    ch_lvls <- paste("Chain", seq_len(nc))
-    col_enc <- jaspGraphsNg::vl_n(
-      "chain",
-      title  = "Chain",
-      scale  = .ma_color_scale(ch_lvls, "colorblind"),
-      legend = jaspGraphsNg::vl_legend(title = "Chain", orient = "top")
-    )
-    sp <- jaspGraphsNg::vl_encode(sp, color = col_enc)
-  }
-  sp
+  if (nrow(m) < 2L || ncol(m) == 0L || any(apply(m, 2L, function(col) !any(is.finite(col))))) return(NULL)
+  spec <- jaspGraphsNg::jg_mcmc_density(m, parameter_label = param_label, width = 460L, height = 280L)
+  if (!is.null(title) && nzchar(title)) spec <- jaspGraphsNg::vl_properties(spec, title = title)
+  spec
 }
 
 # ── 8. Shared RoBMA 5.0.0 Report Emitter (NoBMA / BiBMA / RoBMA) ─────────────
@@ -1504,7 +1338,7 @@ p3_robma_fit_scope_step <- jaspNg::jasp_step(function(view, opts_plain, analysis
   terms_list <- .p3_extract_terms_list(opts$effect_size_model_terms)
   if (length(terms_list) > 0L) {
     t_str <- vapply(terms_list, function(tv) {
-      paste(vapply(tv, function(v) ma_bt(ma_display_name(data, v)), character(1L)), collapse = ":")
+      paste(vapply(tv, function(v) jaspNg::jasp_backtick(ma_display_name(data, v)), character(1L)), collapse = ":")
     }, character(1L))
     parts <- c(parts, sprintf("mods = ~ %s", paste(t_str, collapse = " + ")))
   }
@@ -1703,7 +1537,7 @@ p3_run_robma_analysis <- function(data, opts, analysis_type = c("NoBMA", "BiBMA"
   ci_lvl <- ma_ci_level(opts$confidence_intervals_level %||% 0.95)
   pct <- round(100 * ci_lvl, 1)
   pct_str <- if (abs(pct - round(pct)) < 1e-6) sprintf("%d%%", as.integer(round(pct))) else sprintf("%.1f%%", pct)
-  bf_title <- .p3_robma_bf_title(opts)
+  bf_title <- jaspBayesNg::jb_bf_incl_header(bft)
 
   # 3. Model Summary Section: Meta-Analytic Tests + Meta-Analytic Estimates (+ Conditional)
   sum_sec <- jaspNg::jasp_report()
@@ -2246,17 +2080,19 @@ p3_run_robma_analysis <- function(data, opts, analysis_type = c("NoBMA", "BiBMA"
                   data.frame(x = xg, density = .p3_kde_on_grid(mm_grp[[k]], xg), level = lv_names[k], stringsAsFactors = FALSE)
                 }))
                 ttl <- paste0("Estimated Marginal Means: ", disp_tl, sg_suffix)
-                col_e <- jaspGraphsNg::vl_n("level", title = disp_tl, scale = .ma_color_scale(lv_names, "colorblind"),
-                                            legend = jaspGraphsNg::vl_legend(title = disp_tl, orient = "top"))
-                sp <- jaspGraphsNg::vl_chart(df_mm) |>
-                  jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
-                  jaspGraphsNg::vl_encode(
-                    x = jaspGraphsNg::vl_q("x", title = "Estimated Marginal Mean", scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-                    y = jaspGraphsNg::vl_q("density", title = "Density", scale = jaspGraphsNg::vl_scale(zero = TRUE)),
-                    color = col_e,
-                    order = jaspGraphsNg::vl_q("x")
-                  ) |>
-                  jaspGraphsNg::vl_properties(width = 480L, height = 340L, title = ttl)
+                sp <- jaspGraphsNg::jg_curve_with_bands(
+                  df          = df_mm,
+                  x           = "x",
+                  y           = "density",
+                  group       = "level",
+                  x_label     = "Estimated Marginal Mean",
+                  y_label     = "Density",
+                  group_label = disp_tl,
+                  group_order = lv_names,
+                  y_scale     = jaspGraphsNg::vl_scale(zero = TRUE),
+                  width       = 480L,
+                  height      = 340L
+                ) |> jaspGraphsNg::vl_properties(title = ttl)
                 pp_sec$plot(ma_slug_id(c("pp_mod_emm", disp_tl, nm), "p"), ttl, sp)
               }
             }
@@ -2494,7 +2330,7 @@ p3_run_robma_analysis <- function(data, opts, analysis_type = c("NoBMA", "BiBMA"
               subgroup      = sf$subgroup,
               mcmc_error    = as.numeric(mat[["MCMC_error"]]),
               mcmc_sd_error = as.numeric(mat[["MCMC_SD_error"]]),
-              ess           = suppressWarnings(as.integer(round(as.numeric(mat[["ESS"]])))),
+              ess           = jaspNg::jasp_cell_int(mat[["ESS"]]),
               r_hat         = as.numeric(mat[["R_hat"]]),
               stringsAsFactors = FALSE
             )

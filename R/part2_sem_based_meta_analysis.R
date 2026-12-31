@@ -126,14 +126,7 @@ SemBasedMetaAnalysisOptions <- do.call(
 
 .semmeta_decode_text <- function(txt, safe_to_disp) {
   if (!ma_nonempty_str(txt)) return(txt %||% "")
-  out <- as.character(txt)
-  keys <- names(safe_to_disp)[order(nchar(names(safe_to_disp)), decreasing = TRUE)]
-  for (k in keys) {
-    ek <- .semmeta_escape_regex(k)
-    disp <- safe_to_disp[[k]]
-    out <- gsub(paste0("(?<![A-Za-z0-9_])", ek, "(?![A-Za-z0-9_])"), disp, out, perl = TRUE)
-  }
-  out
+  jaspNg::jasp_decode_aliases(as.character(txt), safe_to_disp)
 }
 
 # ── 2. Cached Per-Model Fit Step ──────────────────────────────────────────────
@@ -299,7 +292,7 @@ meta_analysis_sem_based_meta_analysis <- jaspNg::jasp_analysis(
       jaspNg::jasp_col("bic",    "BIC",      "number")
     )
     report$table(id = "model_fit_measures", title = "Model Fit Measures",
-                 columns = mf_cols, rows = ma_df_to_rows(mf_df, vapply(mf_cols, `[[`, character(1L), "key")),
+                 columns = mf_cols, rows = mf_df,
                  footnotes = unique(mf_fns))
   }
 
@@ -321,7 +314,7 @@ meta_analysis_sem_based_meta_analysis <- jaspNg::jasp_analysis(
               pc_rows[[length(pc_rows) + 1L]] <- data.frame(
                 comparison = sprintf("%s vs %s", model_titles[i], model_titles[j]),
                 difChi2    = as.numeric(av$diffLL[2L]),
-                difDf      = as.integer(round(ddf)),
+                difDf      = jaspNg::jasp_cell_int(ddf) %||% NA_integer_,
                 p          = as.numeric(av$p[2L]),
                 stringsAsFactors = FALSE
               )
@@ -339,7 +332,7 @@ meta_analysis_sem_based_meta_analysis <- jaspNg::jasp_analysis(
       jaspNg::jasp_col("p",          "p",         "pvalue")
     )
     report$table(id = "pairwise_comparison", title = "Pairwise Model Comparison",
-                 columns = pc_cols, rows = ma_df_to_rows(pc_df, vapply(pc_cols, `[[`, character(1L), "key")),
+                 columns = pc_cols, rows = pc_df,
                  footnotes = pc_fns)
   }
 

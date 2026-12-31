@@ -47,15 +47,6 @@ ClassicalPredictionPerformanceOptions <- jaspNg::jasp_options(
 
 # ── 1. Helpers ────────────────────────────────────────────────────────────────
 
-.cpp_extract_ci_pair <- function(ci_opt) {
-  if (is.null(ci_opt) || length(ci_opt) == 0L) return(character(0))
-  p1 <- ci_opt[[1L]]
-  if (is.list(p1)) p1 <- unlist(p1, use.names = FALSE)
-  p1 <- as.character(p1)
-  p1 <- p1[!is.na(p1) & nzchar(p1)]
-  if (length(p1) == 2L) p1 else character(0)
-}
-
 .cpp_is_ready <- function(opts, ci_pair) {
   has_es <- ma_nonempty_str(opts$effect_size)
   has_se <- ma_nonempty_str(opts$effect_size_se)
@@ -372,7 +363,7 @@ meta_analysis_classical_prediction_performance <- jaspNg::jasp_analysis(
 ) %jasp% function(data, opts) {
   report <- jaspNg::jasp_report()
 
-  ci_pair <- .cpp_extract_ci_pair(opts$effect_size_ci)
+  ci_pair <- ma_extract_pair_cols(opts$effect_size_ci)
   if (!.cpp_is_ready(opts, ci_pair)) {
     return(report)
   }
@@ -431,63 +422,49 @@ meta_analysis_classical_prediction_performance <- jaspNg::jasp_analysis(
     id        = "summary_table",
     title     = sum_title,
     columns   = sum_cols,
-    rows      = ma_df_to_rows(sum_df, vapply(sum_cols, `[[`, character(1L), "key")),
+    rows      = sum_df,
     footnotes = c(
       sprintf("Based on %d studies.", fit_res$numstudies),
       sprintf("The model was estimated using %s method with %s link function.", opts$method, fit_res$model_link)
     )
   )
 
-  # 2) Forest Plot (native Vega-Lite v6 via ma_plot_forest)
+  # 2) Forest Plot (via jaspGraphsNg::jg_forest_plot)
   if (isTRUE(opts$forest_plot)) {
     n_st <- length(fit_res$yi_bt)
     st_lbls <- if (isTRUE(opts$forest_plot_labels)) {
-      fit_res$study_labels
+      make.unique(as.character(fit_res$study_labels), sep = " ")
     } else {
-      sprintf(" ", seq_len(n_st))
+      vapply(seq_len(n_st), function(i) paste(rep("\u200b", i), collapse = ""), character(1L))
     }
-    if (!isTRUE(opts$forest_plot_labels)) {
-      st_lbls <- vapply(seq_len(n_st), function(i) paste(rep("\u200b", i), collapse = ""), character(1L))
-    }
-    rows_df <- rbind(
-      data.frame(
-        label     = st_lbls,
-        est       = fit_res$yi_bt,
-        l_ci      = fit_res$yi_lci_bt,
-        u_ci      = fit_res$yi_uci_bt,
-        l_pi      = rep(NA_real_, n_st),
-        u_pi      = rep(NA_real_, n_st),
-        weight    = fit_res$weights,
-        kind      = rep("study", n_st),
-        `_row_id` = if (length(fit_res$row_ids) == n_st) fit_res$row_ids else rep(NA_integer_, n_st),
-        check.names = FALSE,
-        stringsAsFactors = FALSE
-      ),
-      data.frame(
-        label     = "Summary Estimate",
-        est       = fit_res$est,
-        l_ci      = fit_res$ci_lb,
-        u_ci      = fit_res$ci_ub,
-        l_pi      = fit_res$pi_lb,
-        u_pi      = fit_res$pi_ub,
-        weight    = NA_real_,
-        kind      = "estimate",
-        `_row_id` = NA_integer_,
-        check.names = FALSE,
-        stringsAsFactors = FALSE
-      )
-    )
     eff_lbl <- if (identical(opts$measure, "oeRatio")) "Observed-Expected Ratio" else "Concordance Statistic"
     ref_x <- if (identical(opts$measure, "oeRatio")) 1.0 else 0.5
-    fp_spec <- ma_plot_forest(
-      rows_df         = rows_df,
-      effect_label    = eff_lbl,
-      digits          = 2L,
-      show_weights    = FALSE,
-      show_right_text = isTRUE(opts$forest_plot_estimates),
-      ref_lines       = ref_x,
-      title           = "Forest Plot"
-    )
+    pooled_arg <- if (all(is.finite(c(fit_res$est, fit_res$ci_lb, fit_res$ci_ub)))) {
+      list(
+        label      = "Summary Estimate",
+        estimate   = fit_res$est,
+        ci_lower   = fit_res$ci_lb,
+        ci_upper   = fit_res$ci_ub,
+        pred_lower = fit_res$pi_lb,
+        pred_upper = fit_res$pi_ub
+      )
+    } else {
+      NULL
+    }
+    fp_spec <- jaspGraphsNg::jg_forest_plot(
+      labels          = st_lbls,
+      estimates       = fit_res$yi_bt,
+      ci_lower        = fit_res$yi_lci_bt,
+      ci_upper        = fit_res$yi_uci_bt,
+      zero_line       = TRUE,
+      reference_value = ref_x,
+      value_label     = eff_lbl,
+      label_title     = "",
+      interval_label  = "95% CI",
+      weights         = fit_res$weights,
+      pooled          = pooled_arg,
+      annotate        = isTRUE(opts$forest_plot_estimates)
+    ) |> jaspGraphsNg::vl_properties(title = "Forest Plot")
     report$plot(id = "forest_plot", title = "Forest Plot", spec = fp_spec)
   }
 
@@ -499,16 +476,16 @@ meta_analysis_classical_prediction_performance <- jaspNg::jasp_analysis(
     col_uci <- if (is_oe) opts$export_computed_effect_size_oe_ratio_u_ci_column_name else opts$export_computed_effect_size_c_statistic_u_ci_column_name
 
     if (ma_nonempty_str(col_est)) {
-      report$output_column(key = "computed_est", name = col_est, values = fit_res$yi_bt,
-                           target = data, column_type = "scale", row_ids = fit_res$row_ids)
+      jaspNg::jasp_emit_output_column(report, data, "computed_est", col_est, fit_res$yi_bt,
+                                      row_ids = fit_res$row_ids, column_type = "scale")
     }
     if (ma_nonempty_str(col_lci)) {
-      report$output_column(key = "computed_lci", name = col_lci, values = fit_res$yi_lci_bt,
-                           target = data, column_type = "scale", row_ids = fit_res$row_ids)
+      jaspNg::jasp_emit_output_column(report, data, "computed_lci", col_lci, fit_res$yi_lci_bt,
+                                      row_ids = fit_res$row_ids, column_type = "scale")
     }
     if (ma_nonempty_str(col_uci)) {
-      report$output_column(key = "computed_uci", name = col_uci, values = fit_res$yi_uci_bt,
-                           target = data, column_type = "scale", row_ids = fit_res$row_ids)
+      jaspNg::jasp_emit_output_column(report, data, "computed_uci", col_uci, fit_res$yi_uci_bt,
+                                      row_ids = fit_res$row_ids, column_type = "scale")
     }
   }
 
@@ -567,7 +544,7 @@ meta_analysis_classical_prediction_performance <- jaspNg::jasp_analysis(
       id        = "funnel_test_table",
       title     = "Funnel Plot Asymmetry Tests",
       columns   = fat_cols,
-      rows      = ma_df_to_rows(fat_df, vapply(fat_cols, `[[`, character(1L), "key")),
+      rows      = fat_df,
       footnotes = unique(fat_fns)
     )
 

@@ -181,11 +181,11 @@ p3_pema_fit_step <- jaspNg::jasp_step(function(view, opts_plain) {
     coef_names <- rownames(coef_mat)
     i2_mat <- tryCatch(as.matrix(pema::I2(fit)), error = function(e) NULL)
 
-    # Extract per-chain 3D draw array ONLY for reported coefficient + heterogeneity parameters
-    raw_arr <- as.array(stan_fit)
-    avail_p <- dimnames(raw_arr)[[3L]]
-    keep_p  <- intersect(unique(c(coef_names, "Intercept", "tau2", "tau2_w", "tau2_b")), avail_p)
-    draws_arr <- raw_arr[, , keep_p, drop = FALSE]
+    # Extract pointer-free per-chain 3D draw array ONLY for reported coefficient + heterogeneity parameters
+    draws_arr <- jaspBayesNg::jb_extract_draws_array(
+      stan_fit,
+      pars = unique(c(coef_names, "Intercept", "tau2", "tau2_w", "tau2_b"))
+    )
 
     list(
       error         = NULL,
@@ -315,7 +315,7 @@ meta_analysis_penalized_meta_analysis <- jaspNg::jasp_analysis(
         jaspNg::jasp_col("rhat",     "R-hat",    "number"),
         jaspNg::jasp_col("neff",     "ESS",      "number")
       ),
-      rows      = ma_df_to_rows(coef_df, c("term", "estimate", "se", "lower_ci", "upper_ci", "rhat", "neff")),
+      rows      = coef_df,
       footnotes = notes
     )
   }
@@ -359,7 +359,7 @@ meta_analysis_penalized_meta_analysis <- jaspNg::jasp_analysis(
           jaspNg::jasp_col("lower_ci", "Lower",    "number", overtitle = "95% CI"),
           jaspNg::jasp_col("upper_ci", "Upper",    "number", overtitle = "95% CI")
         ),
-        rows = ma_df_to_rows(h_df, c("term", "estimate", "lower_ci", "upper_ci"))
+        rows = h_df
       )
     }
 
@@ -385,7 +385,7 @@ meta_analysis_penalized_meta_analysis <- jaspNg::jasp_analysis(
             jaspNg::jasp_col("lower_ci", "Lower",    "number", overtitle = "95% CI"),
             jaspNg::jasp_col("upper_ci", "Upper",    "number", overtitle = "95% CI")
           ),
-          rows = ma_df_to_rows(i2_df, c("term", "estimate", "lower_ci", "upper_ci"))
+          rows = i2_df
         )
       }
     }
@@ -404,8 +404,8 @@ meta_analysis_penalized_meta_analysis <- jaspNg::jasp_analysis(
         rr <- range(vals, na.rm = TRUE)
         spn <- max(diff(rr), 0.2)
         xg <- seq(rr[1L] - 0.1 * spn, rr[2L] + 0.1 * spn, length.out = 180L)
-        sp <- .p3_plot_single_posterior(
-          x = xg, posterior_density = .p3_kde_on_grid(vals, xg),
+        sp <- ma_plot_prior_posterior(
+          x = xg, prior_density = NULL, posterior_density = .p3_kde_on_grid(vals, xg),
           point_est = mean(vals),
           ci_lb = unname(stats::quantile(vals, 0.025, names = FALSE)),
           ci_ub = unname(stats::quantile(vals, 0.975, names = FALSE)),
@@ -432,15 +432,12 @@ meta_analysis_penalized_meta_analysis <- jaspNg::jasp_analysis(
         for (k2 in c2) {
           l1 <- .p3_pema_format_coef_label(k1, fit$alias_map, data, fit$factor_cols)
           l2 <- .p3_pema_format_coef_label(k2, fit$alias_map, data, fit$factor_cols)
-          sc_df <- data.frame(x = as.numeric(fit$draws[, , k1]), y = as.numeric(fit$draws[, , k2]))
           ttl <- paste0("Scatter: ", l1, " vs ", l2)
-          sp <- jaspGraphsNg::vl_chart(sc_df) |>
-            jaspGraphsNg::vl_mark_circle(size = 28, opacity = 0.55, clip = TRUE) |>
-            jaspGraphsNg::vl_encode(
-              x = jaspGraphsNg::vl_q("x", title = l1, scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-              y = jaspGraphsNg::vl_q("y", title = l2, scale = jaspGraphsNg::vl_scale(zero = FALSE))
-            ) |>
-            jaspGraphsNg::vl_properties(width = 440L, height = 320L, title = ttl)
+          sp <- jaspGraphsNg::jg_scatter(
+            x = as.numeric(fit$draws[, , k1]), y = as.numeric(fit$draws[, , k2]),
+            x_label = l1, y_label = l2, regression = FALSE, selectable = FALSE,
+            width = 440L, height = 320L
+          ) |> jaspGraphsNg::vl_properties(title = ttl)
           diag_sec$plot(ma_slug_id(c("diag_scat", l1, l2), "p"), ttl, sp)
         }
       }
@@ -463,20 +460,8 @@ meta_analysis_penalized_meta_analysis <- jaspNg::jasp_analysis(
           vals <- as.numeric(cmat)
           vals <- vals[is.finite(vals)]
           if (length(vals) >= 2L) {
-            brks <- pretty(range(vals), n = 20L)
-            if (length(brks) < 2L) brks <- c(vals[1L] - 0.5, vals[1L] + 0.5)
-            nb <- length(brks) - 1L
-            idx_b <- pmin(nb, pmax(1L, findInterval(vals, brks, rightmost.closed = TRUE)))
-            cnts <- tabulate(idx_b, nbins = nb)
-            hdf <- data.frame(bin_start = brks[-length(brks)], bin_end = brks[-1L], count = as.numeric(cnts))
-            sp <- jaspGraphsNg::vl_chart(hdf) |>
-              jaspGraphsNg::vl_mark_bar(clip = TRUE) |>
-              jaspGraphsNg::vl_encode(
-                x  = jaspGraphsNg::vl_q("bin_start", title = l1, bin = list(binned = TRUE)),
-                x2 = jaspGraphsNg::vl_field("bin_end"),
-                y  = jaspGraphsNg::vl_q("count", title = "Count")
-              ) |>
-              jaspGraphsNg::vl_properties(width = 460L, height = 300L, title = ttl)
+            sp <- jaspGraphsNg::jg_histogram(vals, x_label = l1, width = 460L, height = 300L) |>
+              jaspGraphsNg::vl_properties(title = ttl)
           }
         }
         if (!is.null(sp)) diag_sec$plot(ma_slug_id(c("diag", dtype, l1), "p"), ttl, sp)

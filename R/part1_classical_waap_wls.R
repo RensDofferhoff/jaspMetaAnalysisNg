@@ -286,9 +286,10 @@ meta_analysis_waap_wls <- jaspNg::jasp_analysis(
         pw_out[pos[ok]] <- sc$power_vec[ok]
       }
     }
-    report$output_column(
-      key = "waap_estimated_power", name = paste0(pfx_str, "Estimated Power"),
-      values = pw_out, target = data, column_type = "scale", row_ids = all_rids
+    jaspNg::jasp_emit_output_column(
+      report = report, target = data, key = "waap_estimated_power",
+      name = "Estimated Power", values = pw_out, row_ids = all_rids,
+      column_type = "scale", prefix = if (nzchar(pfx_str)) pfx_str else NULL
     )
   }
   if (isTRUE(opts$export_waap_wls_included_in_waap)) {
@@ -300,9 +301,10 @@ meta_analysis_waap_wls <- jaspNg::jasp_analysis(
         inc_out[pos[ok]] <- ifelse(sc$retained_mask[ok], "Yes", "No")
       }
     }
-    report$output_column(
-      key = "waap_included", name = paste0(pfx_str, "Included in WAAP"),
-      values = factor(inc_out, levels = c("No", "Yes")), target = data, column_type = "nominal", row_ids = all_rids
+    jaspNg::jasp_emit_output_column(
+      report = report, target = data, key = "waap_included",
+      name = "Included in WAAP", values = factor(inc_out, levels = c("No", "Yes")),
+      row_ids = all_rids, column_type = "nominal", prefix = if (nzchar(pfx_str)) pfx_str else NULL
     )
   }
 

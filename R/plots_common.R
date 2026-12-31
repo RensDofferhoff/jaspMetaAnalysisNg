@@ -16,17 +16,6 @@
   if (p %in% c("top", "bottom", "left", "right")) p else "right"
 }
 
-.ma_color_scale <- function(levels_vec, palette = "colorblind") {
-  pal <- tryCatch(
-    jaspGraphsNg::jg_resolve_discrete_palette(palette, n = max(1L, length(levels_vec))),
-    error = function(e) c("#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9")[seq_len(max(1L, length(levels_vec)))]
-  )
-  jaspGraphsNg::vl_scale(
-    domain = as.list(as.character(levels_vec)),
-    range  = as.list(as.character(pal[seq_len(length(levels_vec))]))
-  )
-}
-
 # ── 1. Forest Plot (Study CIs + Weighted Points + Pooled Diamonds + Right Panel) ─
 
 #' Build a theme-free Vega-Lite v6 forest plot.
@@ -106,7 +95,7 @@ ma_plot_forest <- function(rows_df,
   # X-axis scale & axis
   x_scale_args <- list(zero = FALSE)
   if (!is.null(xlim) && length(xlim) == 2L && all(is.finite(xlim)) && xlim[1L] < xlim[2L]) {
-    x_scale_args$domain <- I(as.numeric(xlim))
+    x_scale_args$domain <- as.numeric(xlim)
   }
   x_scale <- do.call(jaspGraphsNg::vl_scale, x_scale_args)
   x_axis <- if (!is.null(ticks) && length(ticks) > 0L && all(is.finite(ticks))) {
@@ -115,7 +104,7 @@ ma_plot_forest <- function(rows_df,
     jaspGraphsNg::vl_axis()
   }
 
-  y_scale <- jaspGraphsNg::vl_scale(domain = I(y_order))
+  y_scale <- jaspGraphsNg::vl_scale(domain = y_order)
   y_enc_main <- jaspGraphsNg::vl_n("label", title = NULL, sort = I(y_order), scale = y_scale)
   x_enc_est  <- jaspGraphsNg::vl_q("est", title = effect_label, scale = x_scale, axis = x_axis)
   x_enc_lci  <- jaspGraphsNg::vl_q("l_ci", title = effect_label, scale = x_scale, axis = x_axis)
@@ -126,7 +115,7 @@ ma_plot_forest <- function(rows_df,
     jaspGraphsNg::vl_n(
       "group",
       title  = color_title %||% "Group",
-      scale  = .ma_color_scale(grp_levels, palette),
+      scale  = jaspGraphsNg::jg_discrete_color_scale(grp_levels, palette),
       legend = jaspGraphsNg::vl_legend(title = color_title %||% "Group")
     )
   } else {
@@ -329,7 +318,7 @@ ma_plot_funnel <- function(studies_df,
   max_se <- max(c(0.1, all_se), na.rm = TRUE) * 1.06
   se_grid <- seq(0, max_se, length.out = 60L)
 
-  y_scale <- jaspGraphsNg::vl_scale(reverse = TRUE, domain = I(c(0, max_se)), zero = TRUE)
+  y_scale <- jaspGraphsNg::vl_scale(reverse = TRUE, domain = c(0, max_se), zero = TRUE)
   y_enc <- jaspGraphsNg::vl_q("sei", title = se_label, scale = y_scale)
   x_enc <- jaspGraphsNg::vl_q("yi", title = effect_label, scale = jaspGraphsNg::vl_scale(zero = FALSE))
 
@@ -430,13 +419,13 @@ ma_plot_funnel <- function(studies_df,
     col_enc <- jaspGraphsNg::vl_n(
       "point_type",
       title  = "Studies",
-      scale  = .ma_color_scale(pt_lvls, palette),
+      scale  = jaspGraphsNg::jg_discrete_color_scale(pt_lvls, palette),
       legend = if (is.null(leg_orient)) NULL else jaspGraphsNg::vl_legend(title = "Studies", orient = leg_orient)
     )
     shp_enc <- jaspGraphsNg::vl_n(
       "point_type",
       title  = "Studies",
-      scale  = jaspGraphsNg::vl_scale(domain = I(pt_lvls), range = I(c("circle", "diamond"))),
+      scale  = jaspGraphsNg::vl_scale(domain = pt_lvls, range = c("circle", "diamond")),
       legend = if (is.null(leg_orient)) NULL else jaspGraphsNg::vl_legend(title = "Studies", orient = leg_orient)
     )
     pt_layer <- jaspGraphsNg::vl_chart(comb_p) |>
@@ -471,7 +460,7 @@ ma_plot_funnel <- function(studies_df,
       pt_args$color <- jaspGraphsNg::vl_n(
         "group",
         title  = color_title %||% "Group",
-        scale  = .ma_color_scale(lvls, palette),
+        scale  = jaspGraphsNg::jg_discrete_color_scale(lvls, palette),
         legend = if (is.null(leg_orient)) NULL else jaspGraphsNg::vl_legend(title = color_title %||% "Group", orient = leg_orient)
       )
     }
@@ -533,7 +522,7 @@ ma_plot_bubble <- function(studies_df,
     jaspGraphsNg::vl_n(
       "line_group",
       title  = line_group_title %||% "Moderator",
-      scale  = .ma_color_scale(grp_lvls, palette),
+      scale  = jaspGraphsNg::jg_discrete_color_scale(grp_lvls, palette),
       legend = if (is.null(leg_orient)) NULL else jaspGraphsNg::vl_legend(title = line_group_title %||% "Moderator", orient = leg_orient)
     )
   } else {
@@ -666,33 +655,19 @@ ma_plot_profile_likelihood <- function(profile_df,
   df <- as.data.frame(profile_df, stringsAsFactors = FALSE)
   df <- df[is.finite(df$x) & is.finite(df$ll), , drop = FALSE]
   if (nrow(df) == 0L) df <- data.frame(x = c(0, 1), ll = c(0, 0))
-
-  x_enc <- jaspGraphsNg::vl_q("x", title = x_label, scale = jaspGraphsNg::vl_scale(zero = FALSE))
-  y_enc <- jaspGraphsNg::vl_q("ll", title = y_label, scale = jaspGraphsNg::vl_scale(zero = FALSE))
-
-  layers <- list(
-    jaspGraphsNg::vl_chart(df) |>
-      jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(x = x_enc, y = y_enc, order = jaspGraphsNg::vl_q("x")),
-    jaspGraphsNg::vl_chart(df) |>
-      jaspGraphsNg::vl_mark_circle(size = 32, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        x = x_enc, y = y_enc,
-        tooltip = list(
-          jaspGraphsNg::vl_tooltip("x:Q", title = x_label, format = ".4f"),
-          jaspGraphsNg::vl_tooltip("ll:Q", title = y_label, format = ".3f")
-        )
-      )
+  spec <- jaspGraphsNg::jg_curve_with_bands(
+    df        = df,
+    x         = "x",
+    y         = "ll",
+    vlines    = if (ma_is_finite_scalar(mle_x)) mle_x else NULL,
+    points_df = df,
+    x_label   = x_label,
+    y_label   = y_label,
+    width     = 460L,
+    height    = 320L
   )
-
-  if (ma_is_finite_scalar(mle_x)) {
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(data.frame(mle_x = mle_x)) |>
-      jaspGraphsNg::vl_mark_rule(strokeDash = c(4, 4), opacity = 0.75, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(x = jaspGraphsNg::vl_q("mle_x", title = x_label, scale = jaspGraphsNg::vl_scale(zero = FALSE)))
-  }
-
-  jaspGraphsNg::vl_layer(layers) |>
-    jaspGraphsNg::vl_properties(width = 460L, height = 320L, title = title)
+  if (!is.null(title) && nzchar(title)) spec <- jaspGraphsNg::vl_properties(spec, title = title)
+  spec
 }
 
 ma_plot_baujat <- function(baujat_df, show_labels = TRUE, title = NULL) {
@@ -735,22 +710,20 @@ ma_plot_radial <- function(radial_df, slope = 0, title = NULL) {
   xmax <- max(df$x, na.rm = TRUE) * 1.05
   xg <- seq(0, xmax, length.out = 50L)
   band <- data.frame(x = xg, mid = slope * xg, lo = slope * xg - 1.96, hi = slope * xg + 1.96)
-  x_enc <- jaspGraphsNg::vl_q("x", title = "Precision (1 / SE)")
-  y_enc <- jaspGraphsNg::vl_q("y", title = "Standardized Effect (z)")
-
-  layers <- list(
-    jaspGraphsNg::vl_chart(band) |>
-      jaspGraphsNg::vl_mark_area(opacity = 0.16, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(x = x_enc, y = jaspGraphsNg::vl_q("lo", title = "Standardized Effect (z)"), y2 = jaspGraphsNg::vl_field("hi")),
-    jaspGraphsNg::vl_chart(band) |>
-      jaspGraphsNg::vl_mark_line(strokeWidth = 1.6, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(x = x_enc, y = jaspGraphsNg::vl_q("mid", title = "Standardized Effect (z)"), order = jaspGraphsNg::vl_q("x")),
-    jaspGraphsNg::vl_chart(df) |>
-      jaspGraphsNg::vl_mark_circle(size = 55, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(x = x_enc, y = y_enc)
+  spec <- jaspGraphsNg::jg_curve_with_bands(
+    df        = band,
+    x         = "x",
+    y         = "mid",
+    ci_lower  = "lo",
+    ci_upper  = "hi",
+    points_df = df[, intersect(c("x", "y", "label"), names(df)), drop = FALSE],
+    x_label   = "Precision (1 / SE)",
+    y_label   = "Standardized Effect (z)",
+    width     = 460L,
+    height    = 340L
   )
-  jaspGraphsNg::vl_layer(layers) |>
-    jaspGraphsNg::vl_properties(width = 460L, height = 340L, title = title)
+  if (!is.null(title) && nzchar(title)) spec <- jaspGraphsNg::vl_properties(spec, title = title)
+  spec
 }
 
 ma_plot_residuals <- function(resid_df, x_label = "Study", y_label = "Standardized Residual", title = NULL) {
@@ -817,7 +790,7 @@ ma_plot_pet_peese <- function(studies_df,
     pt_args$color <- jaspGraphsNg::vl_n(
       "group",
       title  = "Selection Status",
-      scale  = .ma_color_scale(lvls, palette),
+      scale  = jaspGraphsNg::jg_discrete_color_scale(lvls, palette),
       legend = jaspGraphsNg::vl_legend(title = "Selection Status", orient = "bottom")
     )
   }
@@ -870,7 +843,7 @@ ma_plot_rob_summary <- function(summary_df,
         "judgment",
         title  = "Risk of Bias",
         sort   = I(as.character(level_order)),
-        scale  = jaspGraphsNg::vl_scale(domain = I(as.character(level_order)), range = I(as.character(cols_vec))),
+        scale  = jaspGraphsNg::vl_scale(domain = as.character(level_order), range = as.character(cols_vec)),
         legend = jaspGraphsNg::vl_legend(title = "Risk of Bias", orient = "bottom")
       ),
       order = jaspGraphsNg::vl_o("order_idx"),
@@ -901,7 +874,7 @@ ma_plot_rob_traffic_light <- function(tl_df,
     "judgment",
     title  = "Risk of Bias",
     sort   = I(as.character(level_order)),
-    scale  = jaspGraphsNg::vl_scale(domain = I(as.character(level_order)), range = I(as.character(cols_vec))),
+    scale  = jaspGraphsNg::vl_scale(domain = as.character(level_order), range = as.character(cols_vec)),
     legend = jaspGraphsNg::vl_legend(title = "Risk of Bias", orient = "bottom")
   )
 
@@ -955,7 +928,7 @@ ma_plot_weight_function <- function(wf_df, rescale_x = TRUE, show_ci = TRUE, tit
   ys <- as.vector(rbind(df$omega, df$omega))
   step_df <- data.frame(x = xs, y = ys, seq_i = seq_along(xs))
 
-  x_enc <- jaspGraphsNg::vl_q("x", title = x_title, scale = jaspGraphsNg::vl_scale(domain = I(c(0, 1))))
+  x_enc <- jaspGraphsNg::vl_q("x", title = x_title, scale = jaspGraphsNg::vl_scale(domain = c(0, 1)))
   y_enc <- jaspGraphsNg::vl_q("y", title = "Relative Publication Probability (\u03c9)", scale = jaspGraphsNg::vl_scale(zero = TRUE))
 
   layers <- list()
@@ -969,7 +942,7 @@ ma_plot_weight_function <- function(wf_df, rescale_x = TRUE, show_ci = TRUE, tit
       layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(rect_df) |>
         jaspGraphsNg::vl_mark_rect(opacity = 0.2, clip = TRUE) |>
         jaspGraphsNg::vl_encode(
-          x  = jaspGraphsNg::vl_q("x1", title = x_title, scale = jaspGraphsNg::vl_scale(domain = I(c(0, 1)))),
+          x  = jaspGraphsNg::vl_q("x1", title = x_title, scale = jaspGraphsNg::vl_scale(domain = c(0, 1))),
           x2 = jaspGraphsNg::vl_field("x2"),
           y  = jaspGraphsNg::vl_q("lo", title = "Relative Publication Probability (\u03c9)", scale = jaspGraphsNg::vl_scale(zero = TRUE)),
           y2 = jaspGraphsNg::vl_field("hi")
@@ -984,61 +957,76 @@ ma_plot_weight_function <- function(wf_df, rescale_x = TRUE, show_ci = TRUE, tit
     jaspGraphsNg::vl_properties(width = 460L, height = 320L, title = title)
 }
 
-#' Build a theme-free Vega-Lite v6 prior vs. posterior density plot for Bayesian Meta-Analysis / RoBMA (Wave 2B).
+#' Build a theme-free Vega-Lite v6 prior vs. posterior density plot via `jaspGraphsNg`.
 ma_plot_prior_posterior <- function(x,
                                     prior_density = NULL,
                                     posterior_density,
                                     point_est = NULL,
                                     ci_lb = NULL,
                                     ci_ub = NULL,
+                                    ci_level = 0.95,
                                     x_label = "Effect Size",
                                     palette = "colorblind",
-                                    title = NULL) {
-  post_df <- data.frame(x = as.numeric(x), density = as.numeric(posterior_density), dist = "Posterior", stringsAsFactors = FALSE)
-  comb_df <- post_df
-  lvls <- "Posterior"
-  if (!is.null(prior_density) && length(prior_density) == length(x)) {
-    prior_df <- data.frame(x = as.numeric(x), density = as.numeric(prior_density), dist = "Prior", stringsAsFactors = FALSE)
-    comb_df <- rbind(prior_df, post_df)
-    lvls <- c("Prior", "Posterior")
-  }
-  comb_df <- comb_df[is.finite(comb_df$x) & is.finite(comb_df$density), , drop = FALSE]
+                                    title = NULL,
+                                    prior_spike = NULL,
+                                    posterior_spike = NULL,
+                                    extra_curves = NULL) {
+  xv <- as.numeric(x)
+  pv <- as.numeric(posterior_density)
+  has_cri <- ma_is_finite_scalar(ci_lb) && ma_is_finite_scalar(ci_ub)
+  pt_ok   <- if (ma_is_finite_scalar(point_est)) as.numeric(point_est) else NULL
 
-  x_enc <- jaspGraphsNg::vl_q("x", title = x_label, scale = jaspGraphsNg::vl_scale(zero = FALSE))
-  y_enc <- jaspGraphsNg::vl_q("density", title = "Density", scale = jaspGraphsNg::vl_scale(zero = TRUE))
-  col_enc <- jaspGraphsNg::vl_n(
-    "dist",
-    title  = "Distribution",
-    scale  = .ma_color_scale(lvls, palette),
-    legend = jaspGraphsNg::vl_legend(title = "Distribution", orient = "top")
-  )
-
-  layers <- list(
-    jaspGraphsNg::vl_chart(comb_df) |>
-      jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(x = x_enc, y = y_enc, color = col_enc, order = jaspGraphsNg::vl_q("x"))
-  )
-
-  if (ma_is_finite_scalar(point_est) && ma_is_finite_scalar(ci_lb) && ma_is_finite_scalar(ci_ub)) {
-    y_bar <- max(comb_df$density, na.rm = TRUE) * 1.06
-    ci_df <- data.frame(est = point_est, lo = ci_lb, hi = ci_ub, y = y_bar)
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(ci_df) |>
-      jaspGraphsNg::vl_mark_rule(strokeWidth = 2.2, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        x  = jaspGraphsNg::vl_q("lo", title = x_label, scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-        x2 = jaspGraphsNg::vl_field("hi"),
-        y  = jaspGraphsNg::vl_q("y", title = "Density", scale = jaspGraphsNg::vl_scale(zero = TRUE))
-      )
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(ci_df) |>
-      jaspGraphsNg::vl_mark_circle(size = 75, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        x = jaspGraphsNg::vl_q("est", title = x_label, scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-        y = jaspGraphsNg::vl_q("y", title = "Density", scale = jaspGraphsNg::vl_scale(zero = TRUE))
-      )
+  if (is.null(prior_density) || length(prior_density) != length(xv)) {
+    ok <- is.finite(xv) & is.finite(pv)
+    if (sum(ok) < 2L) { xv <- c(-1, 1); pv <- c(0, 0) } else { xv <- xv[ok]; pv <- pv[ok] }
+    spec <- jaspGraphsNg::jg_marginal_posterior(
+      x               = xv,
+      density         = pv,
+      point_estimate  = pt_ok,
+      point_label     = "Mean",
+      ci_lower        = if (has_cri) as.numeric(ci_lb) else NULL,
+      ci_upper        = if (has_cri) as.numeric(ci_ub) else NULL,
+      ci_level        = ci_level,
+      zero_line       = FALSE,
+      parameter_label = x_label,
+      y_label         = "Density",
+      width           = 480L,
+      height          = 340L
+    )
+    if (!is.null(title) && nzchar(title)) spec <- jaspGraphsNg::vl_properties(spec, title = title)
+    return(spec)
   }
 
-  jaspGraphsNg::vl_layer(layers) |>
-    jaspGraphsNg::vl_resolve_scale(color = "shared") |>
-    jaspGraphsNg::vl_resolve_legend(color = "shared") |>
-    jaspGraphsNg::vl_properties(width = 480L, height = 340L, title = title)
+  pr <- as.numeric(prior_density)
+  ok <- is.finite(xv) & is.finite(pr) & is.finite(pv)
+  if (sum(ok) < 2L) { xv <- c(-1, 1); pr <- c(0, 0); pv <- c(0, 0) } else { xv <- xv[ok]; pr <- pr[ok]; pv <- pv[ok] }
+
+  spec <- jaspGraphsNg::jg_prior_and_posterior(
+    x                  = xv,
+    prior_density      = pr,
+    posterior_density  = pv,
+    bf10               = NULL,
+    median             = pt_ok,
+    ci_lower           = if (has_cri) as.numeric(ci_lb) else NULL,
+    ci_upper           = if (has_cri) as.numeric(ci_ub) else NULL,
+    ci_level           = ci_level,
+    median_prefix      = "mean",
+    parameter_label    = x_label,
+    show_pizza         = FALSE,
+    show_savage_dickey = FALSE,
+    show_cri           = has_cri,
+    width              = 480L,
+    height             = 300L,
+    prior_spike        = prior_spike,
+    posterior_spike    = posterior_spike,
+    extra_curves       = extra_curves
+  )
+  # When bf10=NULL emits a text-only vconcat header, hoist child curve legend to top level.
+  if (!is.null(unclass(spec)$vconcat)) {
+    spec <- spec |>
+      jaspGraphsNg::vl_resolve_scale(color = "shared", strokeDash = "shared") |>
+      jaspGraphsNg::vl_resolve_legend(color = "shared", strokeDash = "shared")
+  }
+  if (!is.null(title) && nzchar(title)) spec <- jaspGraphsNg::vl_properties(spec, title = title)
+  spec
 }

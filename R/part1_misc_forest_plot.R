@@ -21,13 +21,6 @@ ForestPlotOptions <- do.call(
   )
 )
 
-.fp_pair_cols <- function(pair_opt) {
-  if (is.null(pair_opt) || length(pair_opt) == 0L) return(character(0))
-  cols <- as.character(unlist(pair_opt[[1L]], use.names = FALSE))
-  cols <- cols[!is.na(cols) & nzchar(cols)]
-  if (length(cols) >= 2L) cols[1:2] else character(0)
-}
-
 fp_prepare_standalone_step <- jaspNg::jasp_step(cache = "auto", max_rows = 500000L) %jasp%
   function(view, es_col, se_col, ci_cols, pi_cols, wt_col, row_col, viz_col,
            viz_study, viz_est, label_cols, order_col, order_asc, color_col,
@@ -160,8 +153,8 @@ meta_analysis_forest_plot <- jaspNg::jasp_analysis(
     return(report)
   }
 
-  ci_cols <- .fp_pair_cols(opts$confidence_interval)
-  pi_cols <- .fp_pair_cols(opts$prediction_interval)
+  ci_cols <- ma_extract_pair_cols(opts$confidence_interval)
+  pi_cols <- ma_extract_pair_cols(opts$prediction_interval)
   lbl_cols <- unique(c(
     opts$forest_plot_study_information_selected_variables,
     opts$forest_plot_estimate_information_selected_variables

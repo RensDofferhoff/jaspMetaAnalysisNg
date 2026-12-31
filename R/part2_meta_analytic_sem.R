@@ -539,27 +539,23 @@ masem_plot_path_diagram_vl6 <- function(ram_info,
   xlim <- range(all_x) + c(-0.35, 0.35)
   ylim <- range(all_y) + c(-0.30, 0.35)
 
-  x_scale <- jaspGraphsNg::vl_scale(domain = I(as.numeric(xlim)), zero = FALSE)
-  y_scale <- jaspGraphsNg::vl_scale(domain = I(as.numeric(ylim)), zero = FALSE)
+  x_scale <- jaspGraphsNg::vl_scale(domain = as.numeric(xlim), zero = FALSE)
+  y_scale <- jaspGraphsNg::vl_scale(domain = as.numeric(ylim), zero = FALSE)
   x_enc <- jaspGraphsNg::vl_q("x", title = NULL, scale = x_scale, axis = NULL)
   y_enc <- jaspGraphsNg::vl_q("y", title = NULL, scale = y_scale, axis = NULL)
 
   type_lvls <- as.character(unique(nodes_df$node_type))
-  pal_vec <- tryCatch(
-    jaspGraphsNg::jg_resolve_discrete_palette("colorblind", n = max(1L, length(type_lvls))),
-    error = function(e) c("#0072B2", "#E69F00", "#009E73")[seq_len(max(1L, length(type_lvls)))]
-  )
   shape_map <- c(Manifest = "square", Latent = "circle", Intercept = "triangle-up")
   col_enc <- jaspGraphsNg::vl_n(
     "node_type",
     title  = "Node Type",
-    scale  = jaspGraphsNg::vl_scale(domain = as.list(type_lvls), range = as.list(as.character(pal_vec[seq_len(length(type_lvls))]))),
+    scale  = jaspGraphsNg::jg_discrete_color_scale(type_lvls, "colorblind"),
     legend = jaspGraphsNg::vl_legend(title = "Node Type", orient = "bottom")
   )
   shp_enc <- jaspGraphsNg::vl_n(
     "node_type",
     title  = "Node Type",
-    scale  = jaspGraphsNg::vl_scale(domain = as.list(type_lvls), range = as.list(as.character(unname(shape_map[type_lvls])))),
+    scale  = jaspGraphsNg::vl_scale(domain = type_lvls, range = unname(shape_map[type_lvls])),
     legend = jaspGraphsNg::vl_legend(title = "Node Type", orient = "bottom")
   )
 
@@ -1143,7 +1139,7 @@ meta_analysis_meta_analytic_sem <- jaspNg::jasp_analysis(
               pc_rows[[length(pc_rows) + 1L]] <- data.frame(
                 comparison = sprintf("%s vs %s", parsed_models[[i]]$title, parsed_models[[j]]$title),
                 difChi2    = as.numeric(av$diffLL[2L]),
-                difDf      = as.integer(round(ddf)),
+                difDf      = jaspNg::jasp_cell_int(ddf) %||% NA_integer_,
                 p          = as.numeric(av$p[2L]),
                 stringsAsFactors = FALSE
               )

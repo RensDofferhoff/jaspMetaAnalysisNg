@@ -94,14 +94,6 @@ BayesianMetaAnalysisDeprecatedOptions <- jaspNg::jasp_options(
   list(d = d_prior, tau = tau_prior, par_es = par_es, par_se = par_se, lo = lo, hi = hi)
 }
 
-.p3_mb_extract_ci_pair <- function(ci_opt) {
-  if (is.null(ci_opt) || length(ci_opt) == 0L) return(character(0))
-  first <- ci_opt[[1L]]
-  vals <- as.character(unlist(first, use.names = FALSE))
-  vals <- vals[!is.na(vals) & nzchar(vals)]
-  if (length(vals) >= 2L) vals[1:2] else character(0)
-}
-
 .p3_mb_fit_opts <- function(opts) {
   keys <- c(
     "effect_size", "effect_size_se", "effect_size_ci",
@@ -204,7 +196,7 @@ p3_bma_deprecated_fit_step <- jaspNg::jasp_step(function(view, opts_plain) {
   df <- view$to_data_frame(include_row_id = TRUE)
   rids <- as.integer(df[["__row_id"]])
   y <- ma_to_numeric(df[[opts_plain$effect_size]])
-  ci_pair <- .p3_mb_extract_ci_pair(opts_plain$effect_size_ci)
+  ci_pair <- ma_extract_pair_cols(opts_plain$effect_size_ci)
   if (ma_nonempty_str(opts_plain$effect_size_se) && opts_plain$effect_size_se %in% names(df)) {
     se <- ma_to_numeric(df[[opts_plain$effect_size_se]])
   } else if (length(ci_pair) == 2L && all(ci_pair %in% names(df))) {
@@ -308,7 +300,7 @@ meta_analysis_bayesian_meta_analysis_deprecated <- jaspNg::jasp_analysis(
 ) %jasp% function(data, opts) {
   report <- jaspNg::jasp_report()
 
-  ci_pair <- .p3_mb_extract_ci_pair(opts$effect_size_ci)
+  ci_pair <- ma_extract_pair_cols(opts$effect_size_ci)
   has_se <- ma_nonempty_str(opts$effect_size_se) && opts$effect_size_se %in% data$columns
   has_ci <- length(ci_pair) == 2L && all(ci_pair %in% data$columns)
   ready <- ma_nonempty_str(opts$effect_size) && (opts$effect_size %in% data$columns) && (has_se || has_ci)
@@ -325,27 +317,22 @@ meta_analysis_bayesian_meta_analysis_deprecated <- jaspNg::jasp_analysis(
     if (!is.finite(xr)) xr <- m0 + 5 * s0
     xg <- seq(xl, xr, length.out = 200L)
     df_p <- data.frame(x = xg, density = as.numeric(pr$d(xg)))
-    p_es <- jaspGraphsNg::vl_chart(df_p) |>
-      jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        x = jaspGraphsNg::vl_q("x", title = "Effect Size (\u03bc)", scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-        y = jaspGraphsNg::vl_q("density", title = "Density", scale = jaspGraphsNg::vl_scale(zero = TRUE)),
-        order = jaspGraphsNg::vl_q("x")
-      ) |>
-      jaspGraphsNg::vl_properties(width = 450L, height = 320L, title = "Prior: Effect Size (\u03bc)")
+    p_es <- jaspGraphsNg::jg_curve_with_bands(
+      df = df_p, x = "x", y = "density",
+      x_label = "Effect Size (\u03bc)", y_label = "Density",
+      y_scale = jaspGraphsNg::vl_scale(zero = TRUE), width = 450L, height = 320L
+    ) |> jaspGraphsNg::vl_properties(title = "Prior: Effect Size (\u03bc)")
     pr_sec$plot("prior_es", "Effect Size Prior", p_es)
 
     if (!identical(opts$model, "fixed")) {
       xt <- seq(0, max(1.5, pr$par_se[2L] * 5), length.out = 200L)
       df_t <- data.frame(x = xt, density = as.numeric(pr$tau(xt)))
-      p_tau <- jaspGraphsNg::vl_chart(df_t) |>
-        jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
-        jaspGraphsNg::vl_encode(
-          x = jaspGraphsNg::vl_q("x", title = "Heterogeneity (\u03c4)", scale = jaspGraphsNg::vl_scale(zero = TRUE)),
-          y = jaspGraphsNg::vl_q("density", title = "Density", scale = jaspGraphsNg::vl_scale(zero = TRUE)),
-          order = jaspGraphsNg::vl_q("x")
-        ) |>
-        jaspGraphsNg::vl_properties(width = 450L, height = 320L, title = "Prior: Heterogeneity (\u03c4)")
+      p_tau <- jaspGraphsNg::jg_curve_with_bands(
+        df = df_t, x = "x", y = "density",
+        x_label = "Heterogeneity (\u03c4)", y_label = "Density",
+        x_scale = jaspGraphsNg::vl_scale(zero = TRUE), y_scale = jaspGraphsNg::vl_scale(zero = TRUE),
+        width = 450L, height = 320L
+      ) |> jaspGraphsNg::vl_properties(title = "Prior: Heterogeneity (\u03c4)")
       pr_sec$plot("prior_tau", "Heterogeneity Prior", p_tau)
     }
     .p3_flush_section(report, "prior_plots", "Prior Distributions", pr_sec)
@@ -362,8 +349,8 @@ meta_analysis_bayesian_meta_analysis_deprecated <- jaspNg::jasp_analysis(
   }
 
   bft <- as.character(opts$bayes_factor_type %||% "BF10")[1L]
-  bf_hdr <- switch(bft, BF10 = "BF\u2081\u2080", BF01 = "BF\u2080\u2081", LogBF10 = "log(BF\u2081\u2080)", "BF\u2081\u2080")
-  recode_bf_vec <- function(v) vapply(as.numeric(v), ma_format_bf, numeric(1L), bf_type = bft)
+  bf_hdr <- jaspBayesNg::jb_bf_header(bft)
+  recode_bf_vec <- function(v) jaspBayesNg::jb_recode_bf(v, bf_type = bft)
 
   # 1. Main Posterior Estimates per Model table
   calc_het_bf <- function() {
@@ -431,7 +418,7 @@ meta_analysis_bayesian_meta_analysis_deprecated <- jaspNg::jasp_analysis(
     id        = "posterior_estimates",
     title     = "Posterior Estimates per Model",
     columns   = main_cols,
-    rows      = ma_df_to_rows(main_df, c("model", "parameter", "mean", "sd", "lb", "ub", "bf")),
+    rows      = main_df,
     footnotes = if (identical(opts$model, "fixed")) "\u03bc is the group-level effect size." else "\u03bc and \u03c4 are the group-level effect size and standard deviation, respectively."
   )
 
@@ -459,7 +446,7 @@ meta_analysis_bayesian_meta_analysis_deprecated <- jaspNg::jasp_analysis(
         jaspNg::jasp_col("prior_prob", "Prior",     "number"),
         jaspNg::jasp_col("post_prob",  "Posterior", "number")
       ),
-      rows = ma_df_to_rows(mp_df, c("model", "prior_prob", "post_prob"))
+      rows = mp_df
     )
   }
 
@@ -523,32 +510,20 @@ meta_analysis_bayesian_meta_analysis_deprecated <- jaspNg::jasp_analysis(
     p_lb  <- as.numeric(fit$bma_estimates[mkey, "2.5%"])
     p_ub  <- as.numeric(fit$bma_estimates[mkey, "97.5%"])
 
-    if (isTRUE(opts$prior_posterior_fixed_and_random) && opts$model %in% c("averaging", "constrainedRandom")) {
-      d_comb <- rbind(
-        data.frame(x = grid_es$x, density = grid_es$y_prior, dist = "Prior", stringsAsFactors = FALSE),
-        data.frame(x = fit$grid_fixed$x,  density = fit$grid_fixed$y_post,  dist = "Fixed H1", stringsAsFactors = FALSE),
-        data.frame(x = fit$grid_random$x, density = fit$grid_random$y_post, dist = "Random H1", stringsAsFactors = FALSE),
-        data.frame(x = grid_es$x, density = grid_es$y_post, dist = if (identical(opts$model, "averaging")) "Averaged H1" else "Ordered H1", stringsAsFactors = FALSE)
+    extra_c <- if (isTRUE(opts$prior_posterior_fixed_and_random) && opts$model %in% c("averaging", "constrainedRandom")) {
+      list(
+        "Fixed H1"  = list(x = fit$grid_fixed$x,  y = fit$grid_fixed$y_post),
+        "Random H1" = list(x = fit$grid_random$x, y = fit$grid_random$y_post)
       )
-      d_comb <- d_comb[is.finite(d_comb$x) & is.finite(d_comb$density), , drop = FALSE]
-      lvls <- unique(d_comb$dist)
-      col_e <- jaspGraphsNg::vl_n("dist", title = "Distribution", scale = .ma_color_scale(lvls, "colorblind"),
-                                  legend = jaspGraphsNg::vl_legend(title = "Distribution", orient = "top"))
-      sp_es <- jaspGraphsNg::vl_chart(d_comb) |>
-        jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
-        jaspGraphsNg::vl_encode(
-          x = jaspGraphsNg::vl_q("x", title = "Effect Size (\u03bc)", scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-          y = jaspGraphsNg::vl_q("density", title = "Density", scale = jaspGraphsNg::vl_scale(zero = TRUE)),
-          color = col_e, order = jaspGraphsNg::vl_q("x")
-        ) |>
-        jaspGraphsNg::vl_properties(width = 480L, height = 340L, title = "Prior and Posterior: Effect Size (\u03bc)")
     } else {
-      sp_es <- ma_plot_prior_posterior(
-        x = grid_es$x, prior_density = grid_es$y_prior, posterior_density = grid_es$y_post,
-        point_est = p_est, ci_lb = p_lb, ci_ub = p_ub,
-        x_label = "Effect Size (\u03bc)", title = "Prior and Posterior: Effect Size (\u03bc)"
-      )
+      NULL
     }
+    sp_es <- ma_plot_prior_posterior(
+      x = grid_es$x, prior_density = grid_es$y_prior, posterior_density = grid_es$y_post,
+      point_est = p_est, ci_lb = p_lb, ci_ub = p_ub,
+      x_label = "Effect Size (\u03bc)", title = "Prior and Posterior: Effect Size (\u03bc)",
+      extra_curves = extra_c
+    )
     pp_sec$plot("pp_effect_size", "Effect Size", sp_es)
 
     if (!identical(opts$model, "fixed")) {
@@ -637,7 +612,18 @@ meta_analysis_bayesian_meta_analysis_deprecated <- jaspNg::jasp_analysis(
         kind = "study", weight = 1, stringsAsFactors = FALSE
       )
       if (!isTRUE(opts$cumulative_forest_plot_prior)) cdf <- cdf[-1L, , drop = FALSE]
-      cfp <- ma_plot_forest(cdf, effect_label = "Overall Effect Size (\u03bc)", show_right_text = TRUE, title = "Cumulative Forest Plot")
+      cfp <- jaspGraphsNg::jg_forest_plot(
+        labels          = make.unique(cdf$label, sep = " "),
+        estimates       = cdf$est,
+        ci_lower        = cdf$l_ci,
+        ci_upper        = cdf$u_ci,
+        zero_line       = TRUE,
+        reference_value = 0,
+        value_label     = "Overall Effect Size (\u03bc)",
+        label_title     = "",
+        interval_label  = "95% CI",
+        annotate        = TRUE
+      ) |> jaspGraphsNg::vl_properties(title = "Cumulative Forest Plot")
       report$plot("cumulative_forest_plot", "Cumulative Forest Plot", cfp)
     }
 
@@ -685,21 +671,20 @@ meta_analysis_bayesian_meta_analysis_deprecated <- jaspNg::jasp_analysis(
         }
         pm_df <- do.call(rbind, pm_rows)
         mlvls <- unname(m_nice[m_keys])
-        col_m <- jaspGraphsNg::vl_n("model", title = "Model", scale = .ma_color_scale(mlvls, "colorblind"),
-                                    legend = jaspGraphsNg::vl_legend(title = "Model", orient = "top"))
-        x_e <- jaspGraphsNg::vl_q("studies", title = "Studies")
-        y_e <- jaspGraphsNg::vl_q("prob", title = "Posterior Model Probability", scale = jaspGraphsNg::vl_scale(domain = I(c(0, 1))))
-        sp_pm <- jaspGraphsNg::vl_layer(list(
-          jaspGraphsNg::vl_chart(pm_df) |>
-            jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
-            jaspGraphsNg::vl_encode(x = x_e, y = y_e, color = col_m, order = jaspGraphsNg::vl_q("studies")),
-          jaspGraphsNg::vl_chart(pm_df) |>
-            jaspGraphsNg::vl_mark_circle(size = 55, clip = TRUE) |>
-            jaspGraphsNg::vl_encode(x = x_e, y = y_e, color = col_m)
-        )) |>
-          jaspGraphsNg::vl_resolve_scale(color = "shared") |>
-          jaspGraphsNg::vl_resolve_legend(color = "shared") |>
-          jaspGraphsNg::vl_properties(width = 500L, height = 340L, title = "Posterior Model Probabilities")
+        sp_pm <- jaspGraphsNg::jg_curve_with_bands(
+          df          = pm_df,
+          x           = "studies",
+          y           = "prob",
+          group       = "model",
+          points_df   = pm_df,
+          x_label     = "Studies",
+          y_label     = "Posterior Model Probability",
+          group_label = "Model",
+          group_order = mlvls,
+          y_scale     = jaspGraphsNg::vl_scale(domain = c(0, 1)),
+          width       = 500L,
+          height      = 340L
+        ) |> jaspGraphsNg::vl_properties(title = "Posterior Model Probabilities")
         seq_sec$plot("seq_pm", "Posterior Model Probabilities", sp_pm)
       }
       .p3_flush_section(report, "sequential_analysis", "Sequential Analysis", seq_sec)
