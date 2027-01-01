@@ -1846,7 +1846,7 @@ meta_analysis_classical_network_meta_analysis <- jaspNg::jasp_analysis(
           estDifference = ma_apply_transform(cmp$TE, t_name),
           lCiDifference = ma_apply_transform(cmp$lower, t_name),
           uCiDifference = ma_apply_transform(cmp$upper, t_name),
-          z             = as.numeric(cmp$z),
+          z             = as.numeric(cmp$z %||% cmp$statistic),
           pval          = as.numeric(cmp$p),
           stringsAsFactors = FALSE
         )
