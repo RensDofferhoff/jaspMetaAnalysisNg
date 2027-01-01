@@ -5,7 +5,7 @@
 #
 # Strict invariants:
 # - 100% in-process JAGS via `rjags 5-6` (`parallel = FALSE`, `max_cores = 1L`,
-#   `native_threads = 1L`, `runjags.options(method = "rjags")`).
+#   `native_threads = jaspNg::jasp_max_threads()`, `runjags.options(method = "rjags")`).
 # - Explicit S3 dispatch to `RoBMA:::summary.brma`, `RoBMA:::predict.brma`, and
 #   `BayesTools:::print.prior` so co-loaded `pema`/`metaBMA` never clobber dispatch.
 # - Full D11 `_end` token aliasing + decoding; zero raw tokens or safe aliases leaked.
@@ -58,7 +58,7 @@
     }
   }, add = TRUE)
 
-  RoBMA::RoBMA.options(max_cores = 1L, native_threads = 1L, silent = TRUE)
+  RoBMA::RoBMA.options(max_cores = 1L, native_threads = jaspNg::jasp_max_threads(), silent = TRUE)
   runjags::runjags.options(method = "rjags", inits.warning = FALSE, silent.jags = TRUE)
   jaspNg::jasp_with_sandbox_guards(force(expr), single_core = TRUE, null_device = TRUE)
 }
