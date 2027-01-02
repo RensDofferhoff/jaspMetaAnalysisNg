@@ -649,20 +649,30 @@ ma_plot_bubble <- function(studies_df,
 
 ma_plot_profile_likelihood <- function(profile_df,
                                        mle_x = NULL,
-                                       x_label = "\u03c4\u00b2",
-                                       y_label = "Log-Likelihood",
+                                       max_ll = NULL,
+                                       x_label = "\u03c4\u00b2 Value",
+                                       y_label = "Profile Likelihood",
                                        title = NULL) {
   df <- as.data.frame(profile_df, stringsAsFactors = FALSE)
   df <- df[is.finite(df$x) & is.finite(df$ll), , drop = FALSE]
   if (nrow(df) == 0L) df <- data.frame(x = c(0, 1), ll = c(0, 0))
+  x_rng <- range(df$x, na.rm = TRUE)
+  x_sc <- if (all(is.finite(x_rng)) && x_rng[2L] > x_rng[1L]) {
+    jaspGraphsNg::vl_scale(domain = as.numeric(x_rng), nice = FALSE, padding = 6)
+  } else {
+    jaspGraphsNg::vl_scale(zero = FALSE, padding = 6)
+  }
   spec <- jaspGraphsNg::jg_curve_with_bands(
     df        = df,
     x         = "x",
     y         = "ll",
-    vlines    = if (ma_is_finite_scalar(mle_x)) mle_x else NULL,
+    hlines    = if (ma_is_finite_scalar(max_ll)) as.numeric(max_ll) else NULL,
+    vlines    = if (ma_is_finite_scalar(mle_x)) as.numeric(mle_x) else NULL,
     points_df = df,
     x_label   = x_label,
     y_label   = y_label,
+    x_scale   = x_sc,
+    y_scale   = jaspGraphsNg::vl_scale(zero = FALSE),
     width     = 460L,
     height    = 320L
   )

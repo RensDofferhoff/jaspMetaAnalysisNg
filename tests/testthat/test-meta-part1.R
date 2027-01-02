@@ -507,11 +507,31 @@ testthat::test_that("6. ClassicalMetaAnalysis: REML, meta-regression, location-s
   testthat::expect_equal(res$output_column("resid_raw"), as.numeric(stats::resid(ref)), tolerance = 1e-10)
   testthat::expect_equal(res$output_column("blups"), as.numeric(metafor::blup(ref)$pred), tolerance = 1e-10)
 
+  # P0 parity: Profile Likelihood Plot must be emitted for cma_reml_knha_base with exact metafor::profile values
+  prof_pl <- res$plot("profile_likelihood_plot")
+  testthat::expect_false(is.null(prof_pl))
+  testthat::expect_identical(prof_pl$title, "Profile Likelihood Plot")
+  prof_js <- jaspNg::jasp_to_json(prof_pl$spec)
+  testthat::expect_false(grepl("\\.arrow", prof_js))
+  testthat::expect_false(grepl("jasp_zoom", prof_js, fixed = TRUE))
+  prof_parsed <- jsonlite::fromJSON(prof_js, simplifyVector = FALSE)
+  testthat::expect_equal(length(prof_parsed$layer), 4L)
+  x_ticks_ref <- jaspGraphsNg::jg_pretty_breaks(0, max(0.1, 2 * as.numeric(ref$tau2)))
+  pr_ref <- stats::profile(ref, xlim = range(x_ticks_ref), plot = FALSE, progbar = FALSE, parallel = "no", ncpus = 1L)
+  line_layer <- prof_parsed$layer[[3L]]
+  testthat::expect_identical(line_layer$encoding$x$title, "\u03c4\u00b2 Value")
+  testthat::expect_identical(line_layer$encoding$y$title, "Profile Likelihood")
+  testthat::expect_equal(vapply(line_layer$data$values, `[[`, numeric(1L), "x"), as.numeric(pr_ref$tau2), tolerance = 1e-10)
+  testthat::expect_equal(vapply(line_layer$data$values, `[[`, numeric(1L), "y"), as.numeric(pr_ref$ll), tolerance = 1e-8)
+  testthat::expect_equal(as.numeric(prof_parsed$layer[[1L]]$data$values[[1L]]$y), max(as.numeric(pr_ref$maxll)), tolerance = 1e-8)
+  testthat::expect_equal(as.numeric(prof_parsed$layer[[2L]]$data$values[[1L]]$x), as.numeric(pr_ref$vc), tolerance = 1e-10)
+
   # Layer 2 CAS warm hit when toggling display/transform option
   opts_warm <- opts_base; opts_warm$transformEffectSize <- "exponential"
   res_warm <- jaspNg::jasp_test_run(fn, data = d, options = opts_warm, cache = cas, cas_threshold_ms = 0, encoded = TRUE)
   testthat::expect_gte(res_warm$stats$hits, 1L)
   testthat::expect_equal(res_warm$table("pooled_estimates_table")$rows[[1L]]$est, exp(as.numeric(ref$b[1L])), tolerance = 1e-10)
+  testthat::expect_false(is.null(res_warm$plot("profile_likelihood_plot")))
 
   # 6b. Meta-regression (scale + factor) + EMMs + Contrasts + Bubble plot with separateLines legend + VIF
   opts_mr <- list(
@@ -572,12 +592,23 @@ testthat::test_that("7. ClassicalMetaAnalysisMultilevelMultivariate: nested rma.
       randomEffectsConfidenceIntervals = TRUE,
       randomEffectsTestInclusion = TRUE,
       forestPlotStudyInformation = TRUE, forestPlotModelInformation = TRUE,
+      diagnosticsPlotsProfileLikelihood = TRUE,
       fitMeasures = TRUE
     ),
     encoded = TRUE
   )
   jaspNg::expect_no_leaked_tokens(res$document, check_ids = TRUE)
   .record_doc_plots(res$document, "ClassicalMetaAnalysisMultilevelMultivariate")
+
+  # Multilevel profile likelihood plots emit cleanly formatted Unicode labels (no raw R expression strings)
+  p_mv1 <- res$plot("p_profile_likelihood_1")
+  p_mv2 <- res$plot("p_profile_likelihood_2")
+  testthat::expect_false(is.null(p_mv1))
+  testthat::expect_false(is.null(p_mv2))
+  testthat::expect_identical(p_mv1$title, "Profile Likelihood Plot (\u03c3\u2081\u00b2)")
+  testthat::expect_identical(p_mv2$title, "Profile Likelihood Plot (\u03c3\u2082\u00b2)")
+  p_mv1_parsed <- jsonlite::fromJSON(jaspNg::jasp_to_json(p_mv1$spec), simplifyVector = FALSE)
+  testthat::expect_identical(p_mv1_parsed$layer[[3L]]$encoding$x$title, "\u03c3\u2081\u00b2 Value")
 
   d_ref <- d
   d_ref$es_nested <- paste0(as.character(d_ref$cluster), "-", as.character(d_ref$es_id))

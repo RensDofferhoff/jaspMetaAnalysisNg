@@ -548,6 +548,63 @@ ma_fit_scope_step <- jaspNg::jasp_step(cache = "auto", max_rows = 500000L) %jasp
 
 # ── 3. Cached Diagnostics & EMM Steps ─────────────────────────────────────────
 
+# Format a `metafor` profile component's parameter symbol into a clean UTF-8 string
+# (never passing raw R `expression`/`call` objects into Vega-Lite axis titles or CAS).
+.ma_format_profile_symbol <- function(pr, fallback = "\u03c4\u00b2") {
+  par_nm <- if (is.list(pr) && length(names(pr)) >= 1L) as.character(names(pr)[1L]) else ""
+  raw_txt <- if (!is.null(pr$xlab)) paste(deparse(pr$xlab), collapse = " ") else ""
+  sub_digits <- ""
+  m_sub <- regexpr("\\[([0-9]+)\\]", raw_txt, perl = TRUE)
+  if (m_sub > 0L) {
+    d <- gsub("[^0-9]", "", regmatches(raw_txt, m_sub))
+    sub_map <- c("0" = "\u2080", "1" = "\u2081", "2" = "\u2082", "3" = "\u2083", "4" = "\u2084",
+                 "5" = "\u2085", "6" = "\u2086", "7" = "\u2087", "8" = "\u2088", "9" = "\u2089")
+    chars <- strsplit(d, "", fixed = TRUE)[[1L]]
+    sub_digits <- paste0(unname(sub_map[chars]), collapse = "")
+  }
+  switch(
+    par_nm,
+    tau2   = paste0("\u03c4", sub_digits, "\u00b2"),
+    sigma2 = paste0("\u03c3", sub_digits, "\u00b2"),
+    gamma2 = paste0("\u03b3", sub_digits, "\u00b2"),
+    rho    = paste0("\u03c1", sub_digits),
+    phi    = paste0("\u03c6", sub_digits),
+    fallback
+  )
+}
+
+.ma_extract_profile_component <- function(pr, default_vc = NA_real_) {
+  if (!is.list(pr)) return(NULL)
+  x_vec  <- pr$tau2 %||% pr$sigma2 %||% pr$rho %||% pr$gamma2 %||% pr$phi %||% pr[[1L]]
+  ll_vec <- pr$ll
+  if (is.null(x_vec) || is.null(ll_vec)) return(NULL)
+  x_num  <- as.numeric(x_vec)
+  ll_num <- as.numeric(ll_vec)
+  ok <- is.finite(x_num) & is.finite(ll_num)
+  if (sum(ok) < 2L) return(NULL)
+  vc_val <- if (!is.null(pr$vc) && length(pr$vc) >= 1L && is.finite(as.numeric(pr$vc[1L]))) {
+    as.numeric(pr$vc[1L])
+  } else if (ma_is_finite_scalar(default_vc)) {
+    as.numeric(default_vc)
+  } else {
+    NA_real_
+  }
+  maxll_val <- if (!is.null(pr$maxll) && length(pr$maxll) >= 1L && any(is.finite(as.numeric(pr$maxll)))) {
+    max(as.numeric(pr$maxll), na.rm = TRUE)
+  } else {
+    max(ll_num[ok])
+  }
+  sym <- .ma_format_profile_symbol(pr)
+  list(
+    x          = x_num[ok],
+    ll         = ll_num[ok],
+    vc         = vc_val,
+    maxll      = maxll_val,
+    comp_label = sym,
+    x_label    = paste0(sym, " Value")
+  )
+}
+
 ma_compute_diagnostics_step <- jaspNg::jasp_step(cache = "auto") %jasp%
   function(scope_res, do_casewise, do_vif, vif_agg, do_profile, do_baujat) {
     fit <- scope_res$fit
@@ -596,15 +653,29 @@ ma_compute_diagnostics_step <- jaspNg::jasp_step(cache = "auto") %jasp%
 
     if (isTRUE(do_profile) && !(scope_res$method_code %in% c("EE", "FE", "MH", "PETO")) && !isTRUE(scope_res$has_scale_reg)) {
       out$profile <- tryCatch({
-        if (isTRUE(scope_res$is_mv)) {
-          pr <- metafor::profile.rma.mv(fit, plot = FALSE, progbar = FALSE, parallel = "no", ncpus = 1L)
-          if (!is.null(pr$comps) && pr$comps == 1L) list(pr) else pr[seq_len(pr$comps %||% 1L)]
-        } else {
-          t2 <- max(0.05, as.numeric(fit$tau2 %||% 0.1))
-          pr <- graphics::profile(fit, xlim = c(0, max(0.2, 2.2 * t2)), steps = 25L,
-                                  plot = FALSE, progbar = FALSE, parallel = "no", ncpus = 1L)
-          list(pr)
-        }
+        raw_prs <- jaspNg::jasp_with_sandbox_guards({
+          if (isTRUE(scope_res$is_mv)) {
+            pr <- metafor::profile.rma.mv(fit, plot = FALSE, progbar = FALSE, parallel = "no", ncpus = 1L)
+            if (!is.null(pr$comps) && as.integer(pr$comps) == 1L) list(pr) else pr[seq_len(as.integer(pr$comps %||% 1L))]
+          } else {
+            t2 <- if (ma_is_finite_scalar(fit$tau2)) as.numeric(fit$tau2) else 0.05
+            x_ticks <- jaspGraphsNg::jg_pretty_breaks(0, max(0.1, 2 * t2))
+            pr <- stats::profile(
+              fit,
+              xlim     = range(x_ticks),
+              plot     = FALSE,
+              progbar  = FALSE,
+              parallel = "no",
+              ncpus    = 1L
+            )
+            list(pr)
+          }
+        }, single_core = TRUE, null_device = TRUE)
+        clean_prs <- Filter(
+          Negate(is.null),
+          lapply(raw_prs, .ma_extract_profile_component, default_vc = fit$tau2 %||% NA_real_)
+        )
+        if (length(clean_prs) > 0L) clean_prs else NULL
       }, error = function(e) NULL)
     }
 
@@ -1920,21 +1991,43 @@ ma_emit_classical_report <- function(report, data, opts, scope_fits, analysis_ty
       for (nm in names(show_scopes)) {
         sc <- show_scopes[[nm]]
         prs <- diag_list[[nm]]$profile
-        if (is.null(prs)) next
+        if (is.null(prs) || length(prs) == 0L) next
+        multi_comp <- length(prs) > 1L
         for (pi in seq_along(prs)) {
           pr <- prs[[pi]]
-          x_vec <- pr$tau2 %||% pr$sigma2 %||% pr$rho %||% pr$gamma2 %||% pr[[1L]]
+          x_vec <- pr$x %||% pr$tau2 %||% pr$sigma2 %||% pr$rho %||% pr$gamma2 %||% pr[[1L]]
           ll_vec <- pr$ll
           if (is.null(x_vec) || is.null(ll_vec)) next
           mle_x <- if (!is.null(pr$vc)) as.numeric(pr$vc[1L]) else sc$fit$tau2
+          max_ll <- if (!is.null(pr$maxll)) as.numeric(pr$maxll[1L]) else max(as.numeric(ll_vec), na.rm = TRUE)
+          x_lbl <- if (is.character(pr$x_label) && nzchar(pr$x_label[1L])) pr$x_label[1L] else "\u03c4\u00b2 Value"
+          comp_lbl <- if (is.character(pr$comp_label) && nzchar(pr$comp_label[1L])) pr$comp_label[1L] else sprintf("Component %d", pi)
           ps <- ma_plot_profile_likelihood(
             data.frame(x = as.numeric(x_vec), ll = as.numeric(ll_vec)),
             mle_x   = mle_x,
-            x_label = pr$xlab %||% "\u03c4\u00b2",
-            y_label = pr$ylab %||% "Log-Likelihood"
+            max_ll  = max_ll,
+            x_label = x_lbl,
+            y_label = "Profile Likelihood"
           )
-          pid <- ma_slug_id(paste0("profile_", sc$subgroup, "_", pi), prefix = "p")
-          report$plot(id = pid, title = sprintf("Profile Likelihood (%s)", sc$subgroup), spec = ps)
+          pid <- if (!has_sg && !multi_comp) {
+            "profile_likelihood_plot"
+          } else if (!has_sg && multi_comp) {
+            ma_slug_id(paste0("profile_likelihood_", pi), prefix = "p")
+          } else if (has_sg && !multi_comp) {
+            ma_slug_id(paste0("profile_likelihood_", sc$subgroup), prefix = "p")
+          } else {
+            ma_slug_id(paste0("profile_likelihood_", sc$subgroup, "_", pi), prefix = "p")
+          }
+          ptitle <- if (!has_sg && !multi_comp) {
+            "Profile Likelihood Plot"
+          } else if (!has_sg && multi_comp) {
+            sprintf("Profile Likelihood Plot (%s)", comp_lbl)
+          } else if (has_sg && !multi_comp) {
+            sprintf("Profile Likelihood Plot (%s)", sc$subgroup)
+          } else {
+            sprintf("Profile Likelihood Plot (%s - %s)", sc$subgroup, comp_lbl)
+          }
+          report$plot(id = pid, title = ptitle, spec = ps)
         }
       }
     }
