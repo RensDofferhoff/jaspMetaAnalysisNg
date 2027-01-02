@@ -248,8 +248,8 @@ meta_analysis_funnel_plot <- jaspNg::jasp_analysis(
   ci_levels <- ma_parse_num_vec(opts$funnel_prediction_interval, default = c(0.90, 0.95, 0.99))
   ci_levels <- ci_levels[ci_levels > 0 & ci_levels < 1]
   if (length(ci_levels) == 0L) ci_levels <- c(0.90, 0.95, 0.99)
-  es_lbl <- ma_display_name(data, opts$effect_size)
-  se_lbl <- ma_display_name(data, opts$effect_size_standard_error)
+  es_lbl <- "Effect Size"
+  se_lbl <- "Standard Error"
 
   # 1. Main Funnel Plots
   for (key in names(fit_list)) {
@@ -306,18 +306,50 @@ meta_analysis_funnel_plot <- jaspNg::jasp_analysis(
       st_df$label[!outside] <- ""
     }
 
-    # Optional power enhancement bands under H1
+    # Optional sunset power enhancement bands + right-hand Power axis under H1
     pb_df <- NULL
+    pt_df <- NULL
     if (isTRUE(opts$funnel_under_h1) && isTRUE(opts$funnel_under_h1_power_enhancement) && abs(h1_mu) > 1e-8) {
       pbreaks <- sort(unique(ma_parse_num_vec(opts$funnel_under_h1_power_enhancement_breaks, default = c(0.15, 0.30, 0.50, 0.70, 0.90))))
       pbreaks <- pbreaks[pbreaks > 0.05 & pbreaks < 1]
-      if (length(pbreaks) >= 2L) {
-        se_for_p <- function(pwr) abs(h1_mu) / (stats::qnorm(0.975) + stats::qnorm(pwr))
-        ses <- sort(vapply(pbreaks, se_for_p, numeric(1L)))
-        pb_df <- data.frame(
-          se_lo = c(0, ses[-length(ses)]),
-          se_hi = ses,
-          band  = paste0("Power ", round(100 * rev(pbreaks)), "%"),
+      if (length(pbreaks) >= 1L) {
+        max_se_plot <- max(c(0.1, st_df$sei), na.rm = TRUE) * 1.06
+        z_a <- stats::qnorm(0.975)
+        pwr_of_se <- function(se_val) {
+          if (se_val <= 1e-12) return(1.0)
+          stats::pnorm(abs(h1_mu) / se_val - z_a) + stats::pnorm(-abs(h1_mu) / se_val - z_a)
+        }
+        se_for_p <- function(pwr) {
+          tryCatch(
+            stats::uniroot(function(s) pwr_of_se(s) - pwr, interval = c(1e-7, max(100, max_se_plot * 100)))$root,
+            error = function(e) abs(h1_mu) / (z_a + stats::qnorm(pwr))
+          )
+        }
+        # Descending power breaks => ascending SE thresholds (small SE = high power at top)
+        p_desc <- sort(pbreaks, decreasing = TRUE)
+        se_thr <- vapply(p_desc, se_for_p, numeric(1L))
+        # Build contiguous bands spanning [0, max_se_plot]
+        edges <- c(0.0, se_thr, Inf)
+        n_bands <- length(edges) - 1L
+        # Classic sunset RdYlGn palette (high power green -> medium yellow -> low power red)
+        rdylgn_stops <- c("#006837", "#31a354", "#a1d99b", "#ffffbf", "#fdae61", "#d7191c", "#a50026")
+        pal_fn <- grDevices::colorRampPalette(rdylgn_stops)
+        band_cols <- pal_fn(n_bands)
+
+        pb_all <- data.frame(
+          se_lo      = edges[-length(edges)],
+          se_hi      = pmin(edges[-1L], max_se_plot),
+          fill_color = band_cols,
+          stringsAsFactors = FALSE
+        )
+        pb_df <- pb_all[pb_all$se_lo < max_se_plot & pb_all$se_hi > pb_all$se_lo, , drop = FALSE]
+
+        # Right-hand Power axis ticks at 100%, each in-range break, and bottom SE power
+        in_rng <- is.finite(se_thr) & se_thr > 1e-4 & se_thr < max_se_plot * 0.96
+        bot_pwr <- round(100 * pwr_of_se(max_se_plot))
+        pt_df <- data.frame(
+          se    = c(0.0, se_thr[in_rng], max_se_plot),
+          label = c("100%", paste0(round(100 * p_desc[in_rng]), "%"), paste0(bot_pwr, "%")),
           stringsAsFactors = FALSE
         )
       }
@@ -329,6 +361,7 @@ meta_analysis_funnel_plot <- jaspNg::jasp_analysis(
       studies_df   = st_df,
       funnels      = funnels,
       power_bands  = pb_df,
+      power_ticks  = pt_df,
       effect_label = es_lbl,
       se_label     = se_lbl,
       color_title  = if (ma_nonempty_str(opts$estimates_mapping_color)) ma_display_name(data, opts$estimates_mapping_color) else NULL,

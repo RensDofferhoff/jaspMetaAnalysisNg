@@ -429,42 +429,51 @@ meta_analysis_classical_prediction_performance <- jaspNg::jasp_analysis(
     )
   )
 
-  # 2) Forest Plot (via jaspGraphsNg::jg_forest_plot)
+  # 2) Forest Plot (sorted by ascending effect size + Summary Estimate + Prediction Interval row, matching Classic)
   if (isTRUE(opts$forest_plot)) {
     n_st <- length(fit_res$yi_bt)
-    st_lbls <- if (isTRUE(opts$forest_plot_labels)) {
-      make.unique(as.character(fit_res$study_labels), sep = " ")
-    } else {
-      vapply(seq_len(n_st), function(i) paste(rep("\u200b", i), collapse = ""), character(1L))
-    }
+    ord <- order(fit_res$yi_bt, seq_len(n_st), na.last = TRUE)
+    st_lbls <- make.unique(as.character(fit_res$study_labels[ord]), sep = " ")
     eff_lbl <- if (identical(opts$measure, "oeRatio")) "Observed-Expected Ratio" else "Concordance Statistic"
     ref_x <- if (identical(opts$measure, "oeRatio")) 1.0 else 0.5
-    pooled_arg <- if (all(is.finite(c(fit_res$est, fit_res$ci_lb, fit_res$ci_ub)))) {
-      list(
-        label      = "Summary Estimate",
-        estimate   = fit_res$est,
-        ci_lower   = fit_res$ci_lb,
-        ci_upper   = fit_res$ci_ub,
-        pred_lower = fit_res$pi_lb,
-        pred_upper = fit_res$pi_ub
-      )
-    } else {
-      NULL
+
+    rows_df <- data.frame(
+      label     = st_lbls,
+      est       = as.numeric(fit_res$yi_bt[ord]),
+      l_ci      = as.numeric(fit_res$yi_lci_bt[ord]),
+      u_ci      = as.numeric(fit_res$yi_uci_bt[ord]),
+      weight    = as.numeric(fit_res$weights[ord]),
+      kind      = rep("study", n_st),
+      `_row_id` = as.integer(fit_res$row_ids[ord]),
+      check.names = FALSE,
+      stringsAsFactors = FALSE
+    )
+
+    if (all(is.finite(c(fit_res$est, fit_res$ci_lb, fit_res$ci_ub)))) {
+      rows_df <- rbind(rows_df, data.frame(
+        label = "Summary Estimate", est = fit_res$est, l_ci = fit_res$ci_lb, u_ci = fit_res$ci_ub,
+        weight = NA_real_, kind = "estimate", `_row_id` = NA_integer_,
+        check.names = FALSE, stringsAsFactors = FALSE
+      ))
     }
-    fp_spec <- jaspGraphsNg::jg_forest_plot(
-      labels          = st_lbls,
-      estimates       = fit_res$yi_bt,
-      ci_lower        = fit_res$yi_lci_bt,
-      ci_upper        = fit_res$yi_uci_bt,
-      zero_line       = TRUE,
-      reference_value = ref_x,
-      value_label     = eff_lbl,
-      label_title     = "",
-      interval_label  = "95% CI",
-      weights         = fit_res$weights,
-      pooled          = pooled_arg,
-      annotate        = isTRUE(opts$forest_plot_estimates)
-    ) |> jaspGraphsNg::vl_properties(title = "Forest Plot")
+    if (all(is.finite(c(fit_res$est, fit_res$pi_lb, fit_res$pi_ub)))) {
+      rows_df <- rbind(rows_df, data.frame(
+        label = "Prediction Interval", est = fit_res$est, l_ci = fit_res$pi_lb, u_ci = fit_res$pi_ub,
+        weight = NA_real_, kind = "prediction", `_row_id` = NA_integer_,
+        check.names = FALSE, stringsAsFactors = FALSE
+      ))
+    }
+
+    fp_spec <- ma_plot_forest(
+      rows_df         = rows_df,
+      effect_label    = eff_lbl,
+      digits          = 2L,
+      show_weights    = FALSE,
+      show_right_text = isTRUE(opts$forest_plot_estimates),
+      show_y_labels   = isTRUE(opts$forest_plot_labels),
+      ref_lines       = ref_x,
+      title           = "Forest Plot"
+    )
     report$plot(id = "forest_plot", title = "Forest Plot", spec = fp_spec)
   }
 

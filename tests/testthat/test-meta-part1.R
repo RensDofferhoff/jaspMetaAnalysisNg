@@ -796,6 +796,116 @@ testthat::test_that("Shared plots_common.R Wave 2B helpers (weight function, pri
   testthat::expect_true(is.list(wf_spec) && is.list(pp_spec))
 })
 
+testthat::test_that("P1 visual parity fixes: Baujat study labels & padding, Residual Funnel rstandard SE, Sunset Funnel labels/axes, PET-PEESE axis, RoB labelLimit", {
+  ctx <- .get_part1_env()
+  env <- ctx$env
+
+  # 1. ClassicalMetaAnalysis: Baujat uses real study labels + padded x-domain; Residual Funnel uses rstandard()$se
+  bcg <- as.data.frame(metafor::escalc(measure = "OR", ai = tpos, bi = tneg, ci = cpos, di = cneg, data = metadat::dat.bcg))
+  bcg$trial <- sprintf("Trial_%02d", seq_len(nrow(bcg)))
+  bcg$sei <- sqrt(bcg$vi)
+  res_cma <- jaspNg::jasp_test_run(
+    ctx$mod$analyses$ClassicalMetaAnalysis,
+    data = bcg,
+    options = list(
+      effectSize = "yi", effectSizeStandardError = "sei", studyLabels = "trial",
+      method = "restrictedML", fixedEffectTest = "knha",
+      diagnosticsPlotsBaujat = TRUE, diagnosticsResidualFunnel = TRUE
+    )
+  )
+  bj_spec <- res_cma$node("baujat_plot")$spec
+  bj_json <- jaspNg::jasp_to_json(bj_spec)
+  testthat::expect_true(grepl("Trial_08", bj_json, fixed = TRUE))
+  testthat::expect_true(grepl("Trial_12", bj_json, fixed = TRUE))
+  bj_ref <- jaspNg::jasp_with_sandbox_guards(
+    metafor::baujat(metafor::rma(bcg$yi, bcg$vi, method = "REML")),
+    single_core = FALSE, null_device = TRUE
+  )
+  testthat::expect_gt(as.numeric(bj_spec$layer[[1L]]$encoding$x$scale$domain[[2L]]), max(bj_ref$x) * 1.10)
+
+  rf_spec <- res_cma$node("residual_funnel_plot")$spec
+  ref_fit <- metafor::rma(yi = bcg$yi, vi = bcg$vi, method = "REML", test = "knha")
+  ref_rs  <- stats::rstandard(ref_fit)
+  pt_ly <- Filter(function(ly) identical(ly$mark$type, "point"), rf_spec$layer)[[1L]]
+  rf_vals <- pt_ly$data$values
+  rf_se <- if (is.data.frame(rf_vals)) as.numeric(rf_vals$sei) else vapply(rf_vals, function(r) as.numeric(r$sei), numeric(1L))
+  testthat::expect_equal(sort(rf_se), sort(as.numeric(ref_rs$se)), tolerance = 1e-8)
+  testthat::expect_identical(pt_ly$encoding$x$title, "Residual Value")
+  .emitted_vl_specs$items[[length(.emitted_vl_specs$items) + 1L]] <- list(analysis = "P1_CMA", id = "baujat", spec = bj_spec, expect_legend = FALSE)
+  .emitted_vl_specs$items[[length(.emitted_vl_specs$items) + 1L]] <- list(analysis = "P1_CMA", id = "res_funnel", spec = rf_spec, expect_legend = FALSE)
+
+  # 2. FunnelPlot: clean Effect Size / Standard Error axis labels, sunset power bands + Power right axis, collision-free labels
+  st_df <- data.frame(
+    yi = c(0.18, 0.24, 0.29, 0.34, 0.38, 0.42, 0.56, 0.68, 0.80, 0.92),
+    sei = c(0.09, 0.10, 0.11, 0.12, 0.13, 0.16, 0.20, 0.24, 0.27, 0.31),
+    study = sprintf("Study_%02d", 1:10),
+    grp = factor(c(rep("Control", 5L), rep("Active", 5L)), levels = c("Control", "Active")),
+    stringsAsFactors = FALSE
+  )
+  res_fp <- jaspNg::jasp_test_run(
+    ctx$mod$analyses$FunnelPlot,
+    data = st_df,
+    options = list(
+      effectSize = "yi", effectSizeStandardError = "sei", studyLabel = "study",
+      estimatesMappingColor = "grp", estimatesMappingLabel = "all",
+      funnelUnderH0 = TRUE, funnelUnderH1 = TRUE, funnelUnderH1PowerEnhancement = TRUE,
+      trimAndFill = TRUE
+    )
+  )
+  fp_spec <- res_fp$node("funnel_plot")$spec
+  tf_spec <- res_fp$node("trim_fill_plot")$spec
+  fp_pt <- Filter(function(ly) identical(ly$mark$type, "point") && !is.null(ly$encoding$color), fp_spec$layer)[[1L]]
+  testthat::expect_identical(fp_pt$encoding$x$title, "Effect Size")
+  testthat::expect_identical(fp_spec$layer[[1L]]$encoding$y$title, "Standard Error")
+  testthat::expect_identical(fp_spec$layer[[1L]]$mark$type, "rect")
+  testthat::expect_identical(fp_spec$layer[[1L]]$encoding$fill$field, "fill_color")
+  testthat::expect_identical(fp_spec$resolve$axis$y, "independent")
+  tf_pt <- Filter(function(ly) identical(ly$mark$type, "point"), tf_spec$layer)[[1L]]
+  testthat::expect_identical(tf_pt$encoding$x$title, "Effect Size")
+  testthat::expect_identical(tf_pt$encoding$y$title, "Standard Error")
+  .emitted_vl_specs$items[[length(.emitted_vl_specs$items) + 1L]] <- list(analysis = "P1_Funnel", id = "sunset_funnel", spec = fp_spec, expect_legend = TRUE)
+  .emitted_vl_specs$items[[length(.emitted_vl_specs$items) + 1L]] <- list(analysis = "P1_Funnel", id = "trim_fill", spec = tf_spec, expect_legend = TRUE)
+
+  # 3. PetPeese regression plot uses 'Standard Error' x-axis title (never raw 'sei')
+  res_pp <- jaspNg::jasp_test_run(
+    ctx$mod$analyses$PetPeese,
+    data = list(primary = st_df),
+    options = list(
+      effectSize = "yi", effectSizeStandardError = "sei",
+      publicationBiasAdjustment = "petPeese", petPeeseRegressionPlot = TRUE
+    )
+  )
+  pp_reg_spec <- res_pp$node("pet_peese_regression_plot")$spec
+  testthat::expect_identical(pp_reg_spec$layer[[2L]]$encoding$x$title, "Standard Error")
+  .emitted_vl_specs$items[[length(.emitted_vl_specs$items) + 1L]] <- list(analysis = "P1_PetPeese", id = "pp_reg", spec = pp_reg_spec, expect_legend = FALSE)
+
+  # 4. RiskOfBiasPlot summary & traffic-light plots set labelLimit = 0 so D2 never truncates
+  rob_df <- data.frame(
+    study = c("Smith 2019", "Lee 2020"),
+    d1 = c("Low", "Some concerns"), d2 = c("Low", "High"),
+    d3 = c("Low", "Low"), d4 = c("Some concerns", "High"),
+    d5 = c("Low", "Some concerns"), ov = c("Some concerns", "High"),
+    wt = c(10, 20), stringsAsFactors = FALSE
+  )
+  res_rob <- jaspNg::jasp_test_run(
+    ctx$mod$analyses$RiskOfBiasPlot,
+    data = rob_df,
+    options = list(
+      robTool = "rob2", studyLabel = "study",
+      rob2D1 = "d1", rob2D2 = "d2", rob2D3 = "d3", rob2D4 = "d4", rob2D5 = "d5",
+      overallJudgment = "ov", studyWeights = "wt",
+      summaryPlot = TRUE, summaryPlotWeighted = TRUE, trafficLightPlot = TRUE,
+      colorScheme = "colourblind"
+    )
+  )
+  rs_spec <- res_rob$node("rob_summary_plot")$spec
+  tl_spec <- res_rob$node("rob_traffic_light_plot")$spec
+  testthat::expect_equal(as.integer(rs_spec$encoding$y$axis$labelLimit), 0L)
+  testthat::expect_equal(as.integer(tl_spec$layer[[1L]]$encoding$x$axis$labelLimit), 0L)
+  .emitted_vl_specs$items[[length(.emitted_vl_specs$items) + 1L]] <- list(analysis = "P1_RoB", id = "rob_sum", spec = rs_spec, expect_legend = TRUE)
+  .emitted_vl_specs$items[[length(.emitted_vl_specs$items) + 1L]] <- list(analysis = "P1_RoB", id = "rob_tl", spec = tl_spec, expect_legend = TRUE)
+})
+
 testthat::test_that("Layer 3: ALL emitted Vega-Lite v6 plots compile cleanly with 0 errors, 0 warnings, and legends present", {
   items <- .emitted_vl_specs$items
   testthat::expect_gt(length(items), 10L)

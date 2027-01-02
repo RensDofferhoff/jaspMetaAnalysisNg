@@ -371,6 +371,17 @@ testthat::test_that("2. ClassicalPredictionPerformance: metamisc::valmeta & fat 
   # Verify exported computed columns
   testthat::expect_equal(res_oe$output_column("computed_est"), exp(as.numeric(ref_oe$data[, "theta"])), tolerance = 1e-10)
 
+  # P1 Forest plot parity: sorted ascending by effect size + Summary Estimate + Prediction Interval row + valid pt_size field
+  fp_oe <- res_oe$node("forest_plot")$spec
+  y_dom_fp <- as.character(unlist(fp_oe$hconcat[[1L]]$layer[[2L]]$encoding$y$scale$domain))
+  testthat::expect_true("Summary Estimate" %in% y_dom_fp)
+  testthat::expect_true("Prediction Interval" %in% y_dom_fp)
+  study_pt_ly <- Filter(function(ly) identical(ly$mark$type, "point") && identical(ly$mark$shape, "square"), fp_oe$hconcat[[1L]]$layer)[[1L]]
+  testthat::expect_identical(study_pt_ly$encoding$size$field, "pt_size")
+  st_vals <- study_pt_ly$data$values
+  study_ests <- if (is.data.frame(st_vals)) as.numeric(st_vals$est) else vapply(st_vals, function(r) as.numeric(r$est), numeric(1L))
+  testthat::expect_equal(study_ests, sort(study_ests), tolerance = 1e-12)
+
   # Layer 2 CAS warm hit when toggling forestPlotEstimates
   opts_oe2 <- opts_oe; opts_oe2$forestPlotEstimates <- FALSE
   res_oe2 <- jaspNg::jasp_test_run(fn, data = euro, options = opts_oe2, cache = cas, cas_threshold_ms = 0, encoded = TRUE)

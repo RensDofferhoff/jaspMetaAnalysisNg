@@ -342,7 +342,7 @@ meta_analysis_pet_peese <- jaspNg::jasp_analysis(
       spec_pp <- ma_plot_pet_peese(
         studies_df       = st_df,
         reg_df           = reg_df,
-        x_label          = ma_display_name(data, opts$effect_size_standard_error),
+        x_label          = "Standard Error",
         y_label          = y_lbl,
         has_no_selection = has_ns,
         palette          = opts$color_palette

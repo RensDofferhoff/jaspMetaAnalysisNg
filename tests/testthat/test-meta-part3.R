@@ -947,6 +947,28 @@ testthat::test_that("Layer 3: D11 _end tokens + QML envelopes leak 0 tokens acro
 })
 
 testthat::test_that("Layer 3: ALL emitted Part 3 Vega-Lite v6 plots compile with 0 errors, 0 warnings, and legends present", {
+  # Also assert P1 BiBMA prior_spike x-domain padding & clean legend without spike glyph collision
+  ctx3 <- .get_part3_env()
+  x_sp <- seq(-1.4, 0.18, length.out = 100L)
+  sp_bibma <- jaspGraphsNg::vl_spec(ctx3$env$ma_plot_prior_posterior(
+    x = x_sp, prior_density = 0.5 * stats::dnorm(x_sp, 0, 1.0),
+    posterior_density = stats::dnorm(x_sp, -0.672, 0.19),
+    point_est = -0.672, ci_lb = -1.041, ci_ub = -0.297,
+    x_label = "Pooled Effect", title = "Pooled Effect",
+    prior_spike = list(x = 0, y = 0.5)
+  ))
+  main_ly <- sp_bibma$vconcat[[2L]]$layer
+  x_dom <- as.numeric(unlist(main_ly[[1L]]$encoding$x$scale$domain))
+  testthat::expect_gt(x_dom[2L], 0.05)
+  # Spike rule/point layers must NOT encode color on the shared curve legend
+  spike_pts <- Filter(function(ly) identical(ly$mark$type, "point") && identical(ly$mark$color, "#56B4E9"), main_ly)
+  testthat::expect_equal(length(spike_pts), 1L)
+  testthat::expect_null(spike_pts[[1L]]$encoding$color)
+  testthat::expect_false(isTRUE(spike_pts[[1L]]$mark$clip))
+  .p3_vl_specs$items[[length(.p3_vl_specs$items) + 1L]] <- list(
+    analysis = "P1_BiBMA", id = "p_pp_spike", spec = sp_bibma, expect_legend = TRUE
+  )
+
   items <- .p3_vl_specs$items
   testthat::expect_gt(length(items), 20L)
 

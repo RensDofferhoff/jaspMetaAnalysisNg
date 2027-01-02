@@ -1143,42 +1143,50 @@ p3_robma_fit_scope_step <- jaspNg::jasp_step(function(view, opts_plain, analysis
     if (length(nz) >= 2L) draws <- nz
   }
 
-  r <- range(draws, na.rm = TRUE)
-  span <- diff(r)
-  if (!is.finite(span) || span <= 1e-8) span <- max(0.5, abs(r[1L]) * 0.4 + 0.5)
-  x_lo <- r[1L] - 0.15 * span
-  x_hi <- r[2L] + 0.15 * span
-  if (identical(param_key, "tau")) x_lo <- max(0, x_lo)
-  x_grid <- seq(x_lo, x_hi, length.out = 200L)
-
   # Separate point-mass spike at 0 from continuous density for averaged distributions
   spike_prop <- if (!isTRUE(conditional)) mean(abs(draws) <= 1e-12) else 0
   cont_draws <- if (spike_prop > 0 && spike_prop < 1) draws[abs(draws) > 1e-12] else draws
-  post_dens <- if (spike_prop >= 1 - 1e-12) rep(0, length(x_grid)) else (1 - spike_prop) * .p3_kde_on_grid(cont_draws, x_grid)
   post_spike <- if (!isTRUE(conditional) && spike_prop > 1e-6) list(x = 0, y = spike_prop) else NULL
 
-  prior_dens <- NULL
   prior_spike <- NULL
-  if (isTRUE(include_prior)) {
-    pl <- attr(raw_post, "prior_list")
-    if (!is.null(pl)) {
-      if (isTRUE(conditional)) {
-        keep_idx <- which(!vapply(pl, function(p) BayesTools::is.prior.point(p) || BayesTools::is.prior.none(p), logical(1L)))
-        if (length(keep_idx) > 0L) {
-          pl_c <- pl[keep_idx]
-          pw <- attr(pl, "prior_weights")
-          if (!is.null(pw) && length(pw) == length(pl)) attr(pl_c, "prior_weights") <- pw[keep_idx]
-          prior_dens <- .p3_eval_prior_mixture_density(pl_c, x_grid)
-        }
-      } else {
-        prior_dens <- .p3_eval_prior_mixture_density(pl, x_grid)
+  pl <- attr(raw_post, "prior_list")
+  if (isTRUE(include_prior) && !is.null(pl) && !isTRUE(conditional)) {
+    pw <- attr(pl, "prior_weights")
+    if (is.null(pw) || length(pw) != length(pl)) pw <- rep(1, length(pl))
+    pw <- as.numeric(pw) / sum(as.numeric(pw))
+    is_pt <- vapply(pl, function(p) !is.null(p) && (BayesTools::is.prior.point(p) || BayesTools::is.prior.none(p)), logical(1L))
+    pt_mass <- sum(pw[is_pt])
+    if (is.finite(pt_mass) && pt_mass > 1e-6) prior_spike <- list(x = 0, y = pt_mass)
+  }
+
+  # Include any point-mass spike location (e.g. x = 0) before padding x_grid so markers are never clipped at plot borders
+  x_pts <- c(
+    draws,
+    if (!is.null(prior_spike)) prior_spike$x,
+    if (!is.null(post_spike))  post_spike$x
+  )
+  r <- range(x_pts, na.rm = TRUE)
+  span <- diff(r)
+  if (!is.finite(span) || span <= 1e-8) span <- max(0.5, abs(r[1L]) * 0.4 + 0.5)
+  x_lo <- r[1L] - 0.12 * span
+  x_hi <- r[2L] + 0.12 * span
+  if (identical(param_key, "tau")) x_lo <- max(0, x_lo)
+  x_grid <- seq(x_lo, x_hi, length.out = 200L)
+
+  post_dens <- if (spike_prop >= 1 - 1e-12) rep(0, length(x_grid)) else (1 - spike_prop) * .p3_kde_on_grid(cont_draws, x_grid)
+
+  prior_dens <- NULL
+  if (isTRUE(include_prior) && !is.null(pl)) {
+    if (isTRUE(conditional)) {
+      keep_idx <- which(!vapply(pl, function(p) BayesTools::is.prior.point(p) || BayesTools::is.prior.none(p), logical(1L)))
+      if (length(keep_idx) > 0L) {
+        pl_c <- pl[keep_idx]
         pw <- attr(pl, "prior_weights")
-        if (is.null(pw) || length(pw) != length(pl)) pw <- rep(1, length(pl))
-        pw <- as.numeric(pw) / sum(as.numeric(pw))
-        is_pt <- vapply(pl, function(p) !is.null(p) && (BayesTools::is.prior.point(p) || BayesTools::is.prior.none(p)), logical(1L))
-        pt_mass <- sum(pw[is_pt])
-        if (is.finite(pt_mass) && pt_mass > 1e-6) prior_spike <- list(x = 0, y = pt_mass)
+        if (!is.null(pw) && length(pw) == length(pl)) attr(pl_c, "prior_weights") <- pw[keep_idx]
+        prior_dens <- .p3_eval_prior_mixture_density(pl_c, x_grid)
       }
+    } else {
+      prior_dens <- .p3_eval_prior_mixture_density(pl, x_grid)
     }
   }
 

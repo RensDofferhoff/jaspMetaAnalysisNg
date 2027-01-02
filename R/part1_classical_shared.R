@@ -2034,31 +2034,47 @@ ma_emit_classical_report <- function(report, data, opts, scope_fits, analysis_ty
 
     # Baujat plot
     if (isTRUE(opts$diagnostics_plots_baujat)) {
+      bj_lbl_col <- if (ma_nonempty_str(opts$study_labels) && opts$study_labels %in% data$columns) opts$study_labels else NULL
+      bj_lbl_df  <- if (!is.null(bj_lbl_col)) data$select(bj_lbl_col)$to_data_frame(include_row_id = TRUE) else NULL
       for (nm in names(show_scopes)) {
         sc <- show_scopes[[nm]]
         bj <- diag_list[[nm]]$baujat
         if (is.null(bj) || nrow(bj) == 0L) next
-        bj$label <- sprintf("Study %d", bj$ids)
-        bj[["_row_id"]] <- sc$row_ids[seq_len(nrow(bj))]
+        rids_bj <- sc$row_ids[seq_len(nrow(bj))]
+        bj_labels <- sprintf("Study %d", bj$ids)
+        if (!is.null(bj_lbl_df) && length(rids_bj) == nrow(bj)) {
+          m_idx <- match(rids_bj, as.integer(bj_lbl_df[["__row_id"]]))
+          raw_l <- ifelse(is.na(m_idx), "", trimws(as.character(bj_lbl_df[[bj_lbl_col]][m_idx])))
+          ok_l  <- !is.na(raw_l) & nzchar(raw_l)
+          bj_labels[ok_l] <- raw_l[ok_l]
+        }
+        bj$label <- bj_labels
+        bj[["_row_id"]] <- rids_bj
         bs <- ma_plot_baujat(bj, show_labels = TRUE)
         pid <- if (has_sg) ma_slug_id(paste0("baujat_", sc$subgroup), prefix = "p") else "baujat_plot"
         report$plot(id = pid, title = if (has_sg) sprintf("Baujat Plot (%s)", sc$subgroup) else "Baujat Plot", spec = bs)
       }
     }
 
-    # Residual funnel plot
+    # Residual funnel plot (matches metafor::funnel.rma(type = "rstandard"): rstandard$resid vs rstandard$se)
     if (isTRUE(opts$diagnostics_residual_funnel)) {
       for (sc in show_scopes) {
         f <- sc$fit
         if (is.null(f)) next
-        r_vals <- tryCatch(as.numeric(stats::resid(f)), error = function(e) NULL)
+        rs <- tryCatch(stats::rstandard(f), error = function(e) NULL)
+        r_vals <- if (!is.null(rs) && !is.null(rs$resid)) as.numeric(rs$resid) else tryCatch(as.numeric(stats::resid(f)), error = function(e) NULL)
         if (is.null(r_vals)) next
-        se_vals <- sqrt(pmax(0, as.numeric(f$vi)))
+        se_vals <- if (!is.null(rs) && !is.null(rs$se) && length(rs$se) == length(r_vals) && any(is.finite(rs$se))) {
+          as.numeric(rs$se)
+        } else {
+          tau2_v <- if (ma_is_finite_scalar(f$tau2)) max(0, as.numeric(f$tau2)) else 0
+          sqrt(pmax(0, as.numeric(f$vi) + tau2_v))
+        }
         st_rf <- data.frame(yi = r_vals, sei = se_vals, `_row_id` = sc$row_ids, check.names = FALSE)
         rf_spec <- ma_plot_funnel(
           studies_df   = st_rf,
           funnels      = list(list(mu = 0, tau = 0, levels = c(0.90, 0.95, 0.99), fill = TRUE, line_type = "solid")),
-          effect_label = "Residual",
+          effect_label = "Residual Value",
           se_label     = "Standard Error"
         )
         pid <- if (has_sg) ma_slug_id(paste0("res_funnel_", sc$subgroup), prefix = "p") else "residual_funnel_plot"
