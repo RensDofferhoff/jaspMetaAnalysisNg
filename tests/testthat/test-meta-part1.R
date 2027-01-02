@@ -901,6 +901,7 @@ testthat::test_that("P1 visual parity fixes: Baujat study labels & padding, Resi
   rs_spec <- res_rob$node("rob_summary_plot")$spec
   tl_spec <- res_rob$node("rob_traffic_light_plot")$spec
   testthat::expect_equal(as.integer(rs_spec$encoding$y$axis$labelLimit), 0L)
+  testthat::expect_equal(as.numeric(unlist(rs_spec$encoding$x$axis$values)), seq(0, 1, by = 0.2), tolerance = 1e-12)
   testthat::expect_equal(as.integer(tl_spec$layer[[1L]]$encoding$x$axis$labelLimit), 0L)
   .emitted_vl_specs$items[[length(.emitted_vl_specs$items) + 1L]] <- list(analysis = "P1_RoB", id = "rob_sum", spec = rs_spec, expect_legend = TRUE)
   .emitted_vl_specs$items[[length(.emitted_vl_specs$items) + 1L]] <- list(analysis = "P1_RoB", id = "rob_tl", spec = tl_spec, expect_legend = TRUE)

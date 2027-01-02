@@ -424,58 +424,12 @@ masem_plot_path_diagram_vl6 <- function(ram_info,
     if (ma_is_finite_scalar(val)) sprintf(paste0("%.", as.integer(digits), "f"), val) else ""
   }
 
-  # Collect directed edges (A: col -> row; M: Intercept -> col)
-  dir_rows <- list()
-  for (r in seq_len(n)) {
-    for (c_i in seq_len(n)) {
-      v <- A[r, c_i]
-      lb <- if (!is.null(ram_info$A_lbl)) ram_info$A_lbl[r, c_i] else NA_character_
-      active <- (is.finite(v) && abs(v) > 1e-10) || (isTRUE(show_param_names) && !is.na(lb) && nzchar(lb))
-      if (!active) next
-      x1 <- pos_x[c_i]; y1 <- pos_y[c_i]
-      x2 <- pos_x[r];   y2 <- pos_y[r]
-      dx <- x2 - x1; dy <- y2 - y1
-      len <- max(1e-6, sqrt(dx^2 + dy^2))
-      # Shorten slightly at ends so arrows touch node edges cleanly
-      pad <- min(0.14, 0.2 * len)
-      sx1 <- x1 + pad * dx / len; sy1 <- y1 + pad * dy / len
-      sx2 <- x2 - pad * dx / len; sy2 <- y2 - pad * dy / len
-      dir_rows[[length(dir_rows) + 1L]] <- data.frame(
-        from = node_ids[c_i], to = node_ids[r],
-        x = sx1, y = sy1, x2 = sx2, y2 = sy2,
-        mx = 0.52 * sx1 + 0.48 * sx2, my = 0.52 * sy1 + 0.48 * sy2 + 0.05,
-        ax = sx2, ay = sy2,
-        label = fmt_edge(v, lb),
-        stringsAsFactors = FALSE
-      )
-    }
-  }
-  if (has_means) {
-    for (c_i in seq_len(n)) {
-      v <- M[1L, c_i]
-      lb <- if (!is.null(ram_info$M_lbl)) ram_info$M_lbl[1L, c_i] else NA_character_
-      active <- (is.finite(v) && abs(v) > 1e-10) || (isTRUE(show_param_names) && !is.na(lb) && nzchar(lb))
-      if (!active) next
-      x1 <- pos_x[n_tot]; y1 <- pos_y[n_tot]
-      x2 <- pos_x[c_i];   y2 <- pos_y[c_i]
-      dx <- x2 - x1; dy <- y2 - y1
-      len <- max(1e-6, sqrt(dx^2 + dy^2))
-      pad <- min(0.14, 0.2 * len)
-      sx1 <- x1 + pad * dx / len; sy1 <- y1 + pad * dy / len
-      sx2 <- x2 - pad * dx / len; sy2 <- y2 - pad * dy / len
-      dir_rows[[length(dir_rows) + 1L]] <- data.frame(
-        from = "1", to = node_ids[c_i],
-        x = sx1, y = sy1, x2 = sx2, y2 = sy2,
-        mx = 0.5 * sx1 + 0.5 * sx2 + 0.04, my = 0.5 * sy1 + 0.5 * sy2,
-        ax = sx2, ay = sy2,
-        label = fmt_edge(v, lb),
-        stringsAsFactors = FALSE
-      )
-    }
-  }
-  dir_df <- ma_safe_rbind(dir_rows)
+  width_px  <- 560.0
+  height_px <- 400.0
+  edge_font <- max(9.5, min(14, round(10.5 * as.numeric(edge_label_size), 1)))
+  node_font <- max(9, min(16, round(9 * as.numeric(label_size))))
 
-  # Collect off-diagonal covariance arcs (curved quadratic Bezier polylines)
+  # Collect off-diagonal covariance arcs (curved quadratic Bezier polylines) first so domain includes them
   cov_curves <- list()
   cov_lbls <- list()
   edge_counter <- 0L
@@ -520,8 +474,12 @@ masem_plot_path_diagram_vl6 <- function(ram_info,
     }
   }
 
-  node_sizes <- ifelse(node_types == "Manifest", manifest_width,
-                       ifelse(node_types == "Latent", latent_width, unit_width)) * 130
+  # Deterministic node area in px^2 (scale = NULL avoids collapsing single-type nodes)
+  raw_w <- ifelse(node_types == "Manifest", manifest_width,
+                  ifelse(node_types == "Latent", latent_width, unit_width))
+  node_areas <- pmax(520, pmin(1500, as.numeric(raw_w) * 145))
+  node_half_px <- 0.5 * sqrt(node_areas)
+
   nodes_df <- data.frame(
     name      = node_ids,
     node_type = node_types,
@@ -529,45 +487,128 @@ masem_plot_path_diagram_vl6 <- function(ram_info,
     y         = pos_y,
     var_y     = pos_y - 0.17,
     var_lbl   = var_lbls,
-    size      = pmax(350, pmin(1800, node_sizes)),
+    size      = node_areas,
     stringsAsFactors = FALSE
   )
 
-  # Compute padded symmetric domain
+  # Compute padded symmetric domain before pixel-space edge geometry
   all_x <- c(nodes_df$x, if (nrow(cov_df) > 0L) cov_df$x)
   all_y <- c(nodes_df$y, nodes_df$var_y, if (nrow(cov_df) > 0L) cov_df$y)
-  xlim <- range(all_x) + c(-0.35, 0.35)
-  ylim <- range(all_y) + c(-0.30, 0.35)
+  xlim <- range(all_x) + c(-0.38, 0.38)
+  ylim <- range(all_y) + c(-0.32, 0.36)
+  x_span <- max(1e-6, diff(xlim))
+  y_span <- max(1e-6, diff(ylim))
+  cent_x <- mean(pos_x)
+  cent_y <- mean(pos_y)
 
-  x_scale <- jaspGraphsNg::vl_scale(domain = as.numeric(xlim), zero = FALSE)
-  y_scale <- jaspGraphsNg::vl_scale(domain = as.numeric(ylim), zero = FALSE)
+  # Helper: build one directed edge row with pixel-accurate arrowhead angle + outward perpendicular label offset
+  make_dir_edge <- function(i_from, i_to, val, lb) {
+    x1 <- pos_x[i_from]; y1 <- pos_y[i_from]
+    x2 <- pos_x[i_to];   y2 <- pos_y[i_to]
+    dx_px <- (x2 - x1) / x_span * width_px
+    dy_px <- -(y2 - y1) / y_span * height_px
+    len_px <- max(1e-6, sqrt(dx_px^2 + dy_px^2))
+    ux_px <- dx_px / len_px
+    uy_px <- dy_px / len_px
+
+    # Back off cleanly from node borders (leave room for enlarged directional arrowhead entering target)
+    start_pad_px <- min(node_half_px[i_from] + 5.0, 0.25 * len_px)
+    arrow_tip_pad_px <- min(node_half_px[i_to] + 7.5, 0.30 * len_px)
+    line_end_pad_px <- min(arrow_tip_pad_px + 5.5, 0.35 * len_px)
+
+    sx1 <- x1 + (start_pad_px * ux_px) / width_px * x_span
+    sy1 <- y1 - (start_pad_px * uy_px) / height_px * y_span
+    ax  <- x2 - (arrow_tip_pad_px * ux_px) / width_px * x_span
+    ay  <- y2 + (arrow_tip_pad_px * uy_px) / height_px * y_span
+    sx2 <- x2 - (line_end_pad_px * ux_px) / width_px * x_span
+    sy2 <- y2 + (line_end_pad_px * uy_px) / height_px * y_span
+
+    # Directional triangle-up rotation angle in screen coordinates (0 = up, 90 = right, 180 = down)
+    ang <- (atan2(dy_px, dx_px) * 180.0 / pi + 90.0) %% 360.0
+
+    # Crisp perpendicular outward offset so path lines never strike through diagonal edge labels
+    lbl_txt <- fmt_edge(val, lb)
+    mid_x <- 0.5 * (sx1 + sx2)
+    mid_y <- 0.5 * (sy1 + sy2)
+    nx_px <- -uy_px
+    ny_px <- ux_px
+    out_x_px <- (mid_x - cent_x) / x_span * width_px
+    out_y_px <- -(mid_y - cent_y) / y_span * height_px
+    dot_out <- out_x_px * nx_px + out_y_px * ny_px
+    if (abs(dot_out) > 1e-4) {
+      if (dot_out < 0) { nx_px <- -nx_px; ny_px <- -ny_px }
+    } else if (ny_px > 0 || (abs(ny_px) < 1e-6 && nx_px < 0)) {
+      nx_px <- -nx_px; ny_px <- -ny_px
+    }
+    w_lbl <- max(24.0, nchar(lbl_txt) * edge_font * 0.62)
+    h_lbl <- edge_font + 2.0
+    clear_px <- 0.5 * w_lbl * abs(nx_px) + 0.5 * h_lbl * abs(ny_px) + 7.0
+    mx <- mid_x + (clear_px * nx_px) / width_px * x_span
+    my <- mid_y - (clear_px * ny_px) / height_px * y_span
+
+    data.frame(
+      from = node_ids[i_from], to = node_ids[i_to],
+      x = sx1, y = sy1, x2 = sx2, y2 = sy2,
+      mx = mx, my = my,
+      ax = ax, ay = ay, angle = ang,
+      label = lbl_txt,
+      stringsAsFactors = FALSE
+    )
+  }
+
+  # Collect directed edges (A: col -> row; M: Intercept -> col)
+  dir_rows <- list()
+  for (r in seq_len(n)) {
+    for (c_i in seq_len(n)) {
+      v <- A[r, c_i]
+      lb <- if (!is.null(ram_info$A_lbl)) ram_info$A_lbl[r, c_i] else NA_character_
+      active <- (is.finite(v) && abs(v) > 1e-10) || (isTRUE(show_param_names) && !is.na(lb) && nzchar(lb))
+      if (!active) next
+      dir_rows[[length(dir_rows) + 1L]] <- make_dir_edge(c_i, r, v, lb)
+    }
+  }
+  if (has_means) {
+    for (c_i in seq_len(n)) {
+      v <- M[1L, c_i]
+      lb <- if (!is.null(ram_info$M_lbl)) ram_info$M_lbl[1L, c_i] else NA_character_
+      active <- (is.finite(v) && abs(v) > 1e-10) || (isTRUE(show_param_names) && !is.na(lb) && nzchar(lb))
+      if (!active) next
+      dir_rows[[length(dir_rows) + 1L]] <- make_dir_edge(n_tot, c_i, v, lb)
+    }
+  }
+  dir_df <- ma_safe_rbind(dir_rows)
+
+  x_scale <- jaspGraphsNg::vl_scale(domain = as.numeric(xlim), zero = FALSE, nice = FALSE)
+  y_scale <- jaspGraphsNg::vl_scale(domain = as.numeric(ylim), zero = FALSE, nice = FALSE)
   x_enc <- jaspGraphsNg::vl_q("x", title = NULL, scale = x_scale, axis = NULL)
   y_enc <- jaspGraphsNg::vl_q("y", title = NULL, scale = y_scale, axis = NULL)
 
   type_lvls <- as.character(unique(nodes_df$node_type))
   shape_map <- c(Manifest = "square", Latent = "circle", Intercept = "triangle-up")
-  col_enc <- jaspGraphsNg::vl_n(
-    "node_type",
-    title  = "Node Type",
-    scale  = jaspGraphsNg::jg_discrete_color_scale(type_lvls, "colorblind"),
-    legend = jaspGraphsNg::vl_legend(title = "Node Type", orient = "bottom")
+  node_leg <- jaspGraphsNg::vl_legend(
+    title             = "Node Type",
+    orient            = "bottom",
+    symbolOpacity     = 1.0,
+    symbolFillOpacity = 0.45,
+    symbolStrokeWidth = 2.0,
+    symbolSize        = 150L
   )
+  col_scale <- jaspGraphsNg::jg_discrete_color_scale(type_lvls, "colorblind")
+  fill_enc <- jaspGraphsNg::vl_n("node_type", title = "Node Type", scale = col_scale, legend = node_leg)
+  stroke_enc <- jaspGraphsNg::vl_n("node_type", title = "Node Type", scale = col_scale, legend = node_leg)
   shp_enc <- jaspGraphsNg::vl_n(
     "node_type",
     title  = "Node Type",
     scale  = jaspGraphsNg::vl_scale(domain = type_lvls, range = unname(shape_map[type_lvls])),
-    legend = jaspGraphsNg::vl_legend(title = "Node Type", orient = "bottom")
+    legend = node_leg
   )
-
-  edge_font <- max(8, min(14, round(10 * as.numeric(edge_label_size))))
-  node_font <- max(9, min(16, round(9 * as.numeric(label_size))))
 
   layers <- list()
 
   # Covariance curves
   if (nrow(cov_df) > 0L) {
     layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(cov_df) |>
-      jaspGraphsNg::vl_mark_line(strokeDash = c(4, 3), strokeWidth = 1.5, opacity = 0.75, clip = TRUE) |>
+      jaspGraphsNg::vl_mark_line(strokeDash = c(4, 3), strokeWidth = 1.5, opacity = 0.78, clip = TRUE) |>
       jaspGraphsNg::vl_encode(
         x = x_enc, y = y_enc,
         detail = jaspGraphsNg::vl_n("edge_id"),
@@ -575,15 +616,15 @@ masem_plot_path_diagram_vl6 <- function(ram_info,
       )
     if (nrow(cov_lbl_df) > 0L && any(nzchar(cov_lbl_df$label))) {
       layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(cov_lbl_df) |>
-        jaspGraphsNg::vl_mark_text(fontSize = edge_font, dy = -6, clip = TRUE) |>
+        jaspGraphsNg::vl_mark_text(fontSize = edge_font, dy = -8, clip = TRUE) |>
         jaspGraphsNg::vl_encode(x = x_enc, y = y_enc, text = jaspGraphsNg::vl_text("label"))
     }
   }
 
-  # Directed paths + arrow tips + labels
+  # Directed paths + enlarged directional arrowheads + cleanly offset labels
   if (nrow(dir_df) > 0L) {
     layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(dir_df) |>
-      jaspGraphsNg::vl_mark_rule(strokeWidth = 1.7, opacity = 0.85, clip = TRUE) |>
+      jaspGraphsNg::vl_mark_rule(strokeWidth = 1.8, opacity = 0.88, clip = TRUE) |>
       jaspGraphsNg::vl_encode(
         x  = x_enc, y = y_enc,
         x2 = jaspGraphsNg::vl_field("x2"),
@@ -595,15 +636,16 @@ masem_plot_path_diagram_vl6 <- function(ram_info,
         )
       )
     layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(dir_df) |>
-      jaspGraphsNg::vl_mark_point(shape = "diamond", filled = TRUE, size = 45, opacity = 0.85, clip = TRUE) |>
+      jaspGraphsNg::vl_mark_point(shape = "triangle-up", filled = TRUE, size = 155, opacity = 0.95, clip = TRUE) |>
       jaspGraphsNg::vl_encode(
-        x = jaspGraphsNg::vl_q("ax", title = NULL, scale = x_scale, axis = NULL),
-        y = jaspGraphsNg::vl_q("ay", title = NULL, scale = y_scale, axis = NULL)
+        x     = jaspGraphsNg::vl_q("ax", title = NULL, scale = x_scale, axis = NULL),
+        y     = jaspGraphsNg::vl_q("ay", title = NULL, scale = y_scale, axis = NULL),
+        angle = jaspGraphsNg::vl_q("angle", scale = NULL)
       )
     lbl_d <- dir_df[nzchar(dir_df$label), , drop = FALSE]
     if (nrow(lbl_d) > 0L) {
       layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(lbl_d) |>
-        jaspGraphsNg::vl_mark_text(fontSize = edge_font, clip = TRUE) |>
+        jaspGraphsNg::vl_mark_text(fontSize = edge_font, baseline = "middle", clip = FALSE) |>
         jaspGraphsNg::vl_encode(
           x    = jaspGraphsNg::vl_q("mx", title = NULL, scale = x_scale, axis = NULL),
           y    = jaspGraphsNg::vl_q("my", title = NULL, scale = y_scale, axis = NULL),
@@ -612,15 +654,16 @@ masem_plot_path_diagram_vl6 <- function(ram_info,
     }
   }
 
-  # Nodes + labels + variance tags
+  # Nodes (translucent fill + crisp 2px full-opacity stroke so both nodes and legend swatch pop in Light & Dark)
   layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(nodes_df) |>
-    jaspGraphsNg::vl_mark_point(filled = TRUE, opacity = 0.28, strokeWidth = 2.0, clip = TRUE) |>
+    jaspGraphsNg::vl_mark_point(filled = TRUE, fillOpacity = 0.28, strokeWidth = 2.0, strokeOpacity = 1.0, clip = TRUE) |>
     jaspGraphsNg::vl_encode(
-      x     = x_enc,
-      y     = y_enc,
-      color = col_enc,
-      shape = shp_enc,
-      size  = jaspGraphsNg::vl_q("size", legend = NULL, scale = jaspGraphsNg::vl_scale(range = c(450, 1400))),
+      x      = x_enc,
+      y      = y_enc,
+      fill   = fill_enc,
+      stroke = stroke_enc,
+      shape  = shp_enc,
+      size   = jaspGraphsNg::vl_q("size", legend = NULL, scale = NULL),
       tooltip = list(
         jaspGraphsNg::vl_tooltip("name:N", title = "Variable"),
         jaspGraphsNg::vl_tooltip("node_type:N", title = "Type"),
@@ -628,13 +671,13 @@ masem_plot_path_diagram_vl6 <- function(ram_info,
       )
     )
   layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(nodes_df) |>
-    jaspGraphsNg::vl_mark_text(fontSize = node_font, fontWeight = "bold", clip = TRUE) |>
+    jaspGraphsNg::vl_mark_text(fontSize = node_font, fontWeight = "bold", baseline = "middle", clip = TRUE) |>
     jaspGraphsNg::vl_encode(x = x_enc, y = y_enc, text = jaspGraphsNg::vl_text("name"))
 
   v_nodes <- nodes_df[nzchar(nodes_df$var_lbl), , drop = FALSE]
   if (nrow(v_nodes) > 0L) {
     layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(v_nodes) |>
-      jaspGraphsNg::vl_mark_text(fontSize = max(8, edge_font - 1), opacity = 0.85, clip = TRUE) |>
+      jaspGraphsNg::vl_mark_text(fontSize = max(8.5, edge_font - 1), opacity = 0.85, clip = TRUE) |>
       jaspGraphsNg::vl_encode(
         x    = x_enc,
         y    = jaspGraphsNg::vl_q("var_y", title = NULL, scale = y_scale, axis = NULL),
@@ -643,9 +686,9 @@ masem_plot_path_diagram_vl6 <- function(ram_info,
   }
 
   jaspGraphsNg::vl_layer(layers) |>
-    jaspGraphsNg::vl_resolve_scale(color = "shared") |>
-    jaspGraphsNg::vl_resolve_legend(color = "shared") |>
-    jaspGraphsNg::vl_properties(width = 560L, height = 400L, title = title)
+    jaspGraphsNg::vl_resolve_scale(fill = "shared", stroke = "shared", shape = "shared") |>
+    jaspGraphsNg::vl_resolve_legend(fill = "shared", stroke = "shared", shape = "shared") |>
+    jaspGraphsNg::vl_properties(width = as.integer(width_px), height = as.integer(height_px), title = title)
 }
 
 # ── 4. MASEM Data Reconstruction & Cached Steps ───────────────────────────────

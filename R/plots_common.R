@@ -900,26 +900,103 @@ ma_plot_profile_likelihood <- function(profile_df,
   df <- as.data.frame(profile_df, stringsAsFactors = FALSE)
   df <- df[is.finite(df$x) & is.finite(df$ll), , drop = FALSE]
   if (nrow(df) == 0L) df <- data.frame(x = c(0, 1), ll = c(0, 0))
-  x_rng <- range(df$x, na.rm = TRUE)
-  x_sc <- if (all(is.finite(x_rng)) && x_rng[2L] > x_rng[1L]) {
-    jaspGraphsNg::vl_scale(domain = as.numeric(x_rng), nice = FALSE, padding = 6)
+  df$pt_order <- seq_len(nrow(df))
+
+  x_vals <- c(df$x, if (ma_is_finite_scalar(mle_x)) as.numeric(mle_x))
+  x_rng  <- range(x_vals, na.rm = TRUE)
+  x_br   <- if (all(is.finite(x_rng)) && x_rng[2L] > x_rng[1L]) {
+    jaspGraphsNg::jg_pretty_breaks(x_rng[1L], x_rng[2L], n = 6L)
   } else {
-    jaspGraphsNg::vl_scale(zero = FALSE, padding = 6)
+    numeric(0)
   }
-  spec <- jaspGraphsNg::jg_curve_with_bands(
-    df        = df,
-    x         = "x",
-    y         = "ll",
-    hlines    = if (ma_is_finite_scalar(max_ll)) as.numeric(max_ll) else NULL,
-    vlines    = if (ma_is_finite_scalar(mle_x)) as.numeric(mle_x) else NULL,
-    points_df = df,
-    x_label   = x_label,
-    y_label   = y_label,
-    x_scale   = x_sc,
-    y_scale   = jaspGraphsNg::vl_scale(zero = FALSE),
-    width     = 460L,
-    height    = 320L
+  x_dom <- if (length(x_br) >= 2L && x_br[length(x_br)] > x_br[1L]) {
+    c(min(x_rng[1L], x_br[1L]), max(x_rng[2L], x_br[length(x_br)]))
+  } else if (all(is.finite(x_rng)) && x_rng[2L] > x_rng[1L]) {
+    x_rng
+  } else {
+    c(x_rng[1L] - 0.5, x_rng[1L] + 0.5)
+  }
+
+  y_vals <- c(df$ll, if (ma_is_finite_scalar(max_ll)) as.numeric(max_ll))
+  y_rng  <- range(y_vals, na.rm = TRUE)
+  y_br   <- if (all(is.finite(y_rng)) && y_rng[2L] > y_rng[1L]) {
+    br <- jaspGraphsNg::jg_pretty_breaks(y_rng[1L], y_rng[2L], n = 5L)
+    if (length(br) > 7L) br <- jaspGraphsNg::jg_pretty_breaks(y_rng[1L], y_rng[2L], n = 4L)
+    if (length(br) > 7L) br <- jaspGraphsNg::jg_pretty_breaks(y_rng[1L], y_rng[2L], n = 3L)
+    br
+  } else {
+    numeric(0)
+  }
+  y_dom <- if (length(y_br) >= 2L && y_br[length(y_br)] > y_br[1L]) {
+    c(min(y_rng[1L], y_br[1L]), max(y_rng[2L], y_br[length(y_br)]))
+  } else if (all(is.finite(y_rng)) && y_rng[2L] > y_rng[1L]) {
+    y_rng
+  } else {
+    c(y_rng[1L] - 0.5, y_rng[1L] + 0.5)
+  }
+
+  x_sc <- jaspGraphsNg::vl_scale(domain = as.numeric(x_dom), zero = FALSE, nice = FALSE)
+  y_sc <- jaspGraphsNg::vl_scale(domain = as.numeric(y_dom), zero = FALSE, nice = FALSE)
+  x_ax <- if (length(x_br) >= 2L && length(x_br) <= 8L) {
+    jaspGraphsNg::vl_axis(title = x_label, values = as.numeric(x_br))
+  } else {
+    jaspGraphsNg::vl_axis(title = x_label, tickCount = 6L)
+  }
+  y_ax <- if (length(y_br) >= 2L && length(y_br) <= 8L) {
+    jaspGraphsNg::vl_axis(title = y_label, values = as.numeric(y_br))
+  } else {
+    jaspGraphsNg::vl_axis(title = y_label, tickCount = 6L)
+  }
+
+  x_enc <- jaspGraphsNg::vl_q("x", title = x_label, scale = x_sc, axis = x_ax)
+  y_enc <- jaspGraphsNg::vl_q("y", title = y_label, scale = y_sc, axis = y_ax)
+
+  plot_df <- data.frame(x = df$x, y = df$ll, pt_order = df$pt_order)
+  layers <- list()
+
+  # 1. Optional horizontal max-LL reference line (clamped strictly to plot x-domain)
+  if (ma_is_finite_scalar(max_ll)) {
+    hl_df <- data.frame(y = as.numeric(max_ll), x0 = x_dom[1L], x1 = x_dom[2L])
+    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(hl_df) |>
+      jaspGraphsNg::vl_mark_rule(strokeDash = c(5, 4), strokeWidth = 1.2, opacity = 0.70, clip = TRUE) |>
+      jaspGraphsNg::vl_encode(
+        x  = jaspGraphsNg::vl_q("x0", title = x_label, scale = x_sc, axis = x_ax),
+        x2 = jaspGraphsNg::vl_field("x1"),
+        y  = jaspGraphsNg::vl_q("y", title = y_label, scale = y_sc, axis = y_ax)
+      )
+  }
+
+  # 2. Optional vertical MLE reference line (clamped strictly to plot y-domain)
+  if (ma_is_finite_scalar(mle_x)) {
+    vl_df <- data.frame(x = as.numeric(mle_x), y0 = y_dom[1L], y1 = y_dom[2L])
+    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(vl_df) |>
+      jaspGraphsNg::vl_mark_rule(strokeDash = c(5, 4), strokeWidth = 1.2, opacity = 0.70, clip = TRUE) |>
+      jaspGraphsNg::vl_encode(
+        x  = jaspGraphsNg::vl_q("x", title = x_label, scale = x_sc, axis = x_ax),
+        y  = jaspGraphsNg::vl_q("y0", title = y_label, scale = y_sc, axis = y_ax),
+        y2 = jaspGraphsNg::vl_field("y1")
+      )
+  }
+
+  tt <- list(
+    jaspGraphsNg::vl_tooltip("x:Q", format = ".4g", title = x_label),
+    jaspGraphsNg::vl_tooltip("y:Q", format = ".4g", title = y_label)
   )
+
+  # 3. Profile curve
+  layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(plot_df) |>
+    jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
+    jaspGraphsNg::vl_encode(
+      x = x_enc, y = y_enc, order = jaspGraphsNg::vl_q("pt_order"), tooltip = tt
+    )
+
+  # 4. Profile points
+  layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(plot_df[, c("x", "y"), drop = FALSE]) |>
+    jaspGraphsNg::vl_mark_point(filled = TRUE, size = 72, clip = TRUE) |>
+    jaspGraphsNg::vl_encode(x = x_enc, y = y_enc, tooltip = tt)
+
+  spec <- jaspGraphsNg::vl_layer(layers) |>
+    jaspGraphsNg::vl_properties(width = 460L, height = 320L)
   if (!is.null(title) && nzchar(title)) spec <- jaspGraphsNg::vl_properties(spec, title = title)
   spec
 }
@@ -1133,7 +1210,7 @@ ma_plot_rob_summary <- function(summary_df,
       y = jaspGraphsNg::vl_n("domain", title = NULL, sort = I(as.character(domain_order)),
                              axis = jaspGraphsNg::vl_axis(labelLimit = 0L)),
       x = jaspGraphsNg::vl_q("pct", title = x_title, stack = "normalize",
-                             axis = jaspGraphsNg::vl_axis(format = ".0%")),
+                             axis = jaspGraphsNg::vl_axis(format = ".0%", values = seq(0, 1, by = 0.2))),
       color = jaspGraphsNg::vl_n(
         "judgment",
         title  = "Risk of Bias",
@@ -1275,6 +1352,17 @@ ma_plot_prior_posterior <- function(x,
   if (is.null(prior_density) || length(prior_density) != length(xv)) {
     ok <- is.finite(xv) & is.finite(pv)
     if (sum(ok) < 2L) { xv <- c(-1, 1); pv <- c(0, 0) } else { xv <- xv[ok]; pv <- pv[ok] }
+    x_rng <- range(c(xv, if (has_cri) c(as.numeric(ci_lb), as.numeric(ci_ub)), pt_ok), na.rm = TRUE)
+    x_br  <- if (all(is.finite(x_rng)) && x_rng[2L] > x_rng[1L]) {
+      jaspGraphsNg::jg_pretty_breaks(x_rng[1L], x_rng[2L], n = 6L)
+    } else {
+      numeric(0)
+    }
+    x_dom <- if (length(x_br) >= 2L && x_br[length(x_br)] > x_br[1L]) {
+      c(min(x_rng[1L], x_br[1L]), max(x_rng[2L], x_br[length(x_br)]))
+    } else {
+      x_rng
+    }
     spec <- jaspGraphsNg::jg_marginal_posterior(
       x               = xv,
       density         = pv,
@@ -1286,9 +1374,26 @@ ma_plot_prior_posterior <- function(x,
       zero_line       = FALSE,
       parameter_label = x_label,
       y_label         = "Density",
+      x_domain        = x_dom,
       width           = 480L,
       height          = 340L
     )
+    # Apply enclosing non-nice domain + clean round ticks (e.g. 0, 0.1, ..., 0.8 instead of 0.05, 0.15, ...)
+    x_sc_clean <- jaspGraphsNg::vl_scale(domain = as.numeric(x_dom), zero = FALSE, nice = FALSE)
+    x_ax_clean <- if (length(x_br) >= 2L && length(x_br) <= 9L) {
+      jaspGraphsNg::vl_axis(title = x_label, values = as.numeric(x_br))
+    } else {
+      jaspGraphsNg::vl_axis(title = x_label, tickCount = 6L)
+    }
+    if (!is.null(spec$layer)) {
+      for (i in seq_along(spec$layer)) {
+        if (!is.null(spec$layer[[i]]$encoding$x)) {
+          spec$layer[[i]]$encoding$x$scale <- x_sc_clean
+          spec$layer[[i]]$encoding$x$title <- x_label
+          spec$layer[[i]]$encoding$x$axis  <- x_ax_clean
+        }
+      }
+    }
     if (!is.null(title) && nzchar(title)) spec <- jaspGraphsNg::vl_properties(spec, title = title)
     return(spec)
   }
@@ -1317,22 +1422,58 @@ ma_plot_prior_posterior <- function(x,
     posterior_spike    = posterior_spike,
     extra_curves       = extra_curves
   )
-  # When spikes are present, keep the Prior/Posterior legend driven cleanly by the curve line
-  # layer (avoid merging a point glyph onto the dashed Prior swatch) by assigning fixed Okabe-Ito
-  # mark colors directly to per-curve spike rule/point layers (without touching the shared color scale),
-  # and preserve explicit padded x bounds around x = 0 so spike markers are never clipped at the border.
+
+  # Unwrap text-only vconcat summary header (emitted when bf10 = NULL) into native Vega-Lite
+  # title + subtitle so title and subtitle align flush cleanly above the plot frame with zero gap.
+  subtitle_txt <- NULL
+  raw_top <- unclass(spec)
+  if (!is.null(raw_top$vconcat) && length(raw_top$vconcat) == 2L) {
+    hdr <- raw_top$vconcat[[1L]]
+    bdy <- raw_top$vconcat[[2L]]
+    if (!is.null(hdr$data$values) && is.data.frame(hdr$data$values) &&
+        "line" %in% names(hdr$data$values) && nrow(hdr$data$values) >= 1L &&
+        !is.null(bdy$layer)) {
+      subtitle_txt <- paste(as.character(hdr$data$values$line), collapse = " | ")
+      bdy[["$schema"]] <- "https://vega.github.io/schema/vega-lite/v6.json"
+      spec <- structure(bdy, class = "jasp_vl_spec")
+    }
+  }
+
+  # Compute clean enclosing x-domain + tickCount = 6 so narrow ranges (e.g. tau in [0, 0.36])
+  # never emit colliding 0.02-step ticks, and patch spike layers cleanly off the curve legend.
   has_spikes <- !is.null(prior_spike) || !is.null(posterior_spike)
-  if (has_spikes) {
+  x_all_vals <- c(
+    xv,
+    if (has_cri) c(as.numeric(ci_lb), as.numeric(ci_ub)),
+    pt_ok,
+    if (!is.null(prior_spike)) as.numeric(prior_spike$x),
+    if (!is.null(posterior_spike)) as.numeric(posterior_spike$x)
+  )
+  x_rng_pp <- range(x_all_vals[is.finite(x_all_vals)], na.rm = TRUE)
+  x_br_pp  <- if (length(x_rng_pp) == 2L && all(is.finite(x_rng_pp)) && x_rng_pp[2L] > x_rng_pp[1L]) {
+    jaspGraphsNg::jg_pretty_breaks(x_rng_pp[1L], x_rng_pp[2L], n = 6L)
+  } else {
+    numeric(0)
+  }
+  x_dom_pp <- if (length(x_br_pp) >= 2L && x_br_pp[length(x_br_pp)] > x_br_pp[1L]) {
+    c(min(x_rng_pp[1L], x_br_pp[1L]), max(x_rng_pp[2L], x_br_pp[length(x_br_pp)]))
+  } else {
+    x_rng_pp
+  }
+  x_sc_pp <- jaspGraphsNg::vl_scale(domain = as.numeric(x_dom_pp), zero = FALSE, nice = FALSE)
+  x_ax_pp <- jaspGraphsNg::vl_axis(title = x_label, tickCount = 6L)
+
+  patch_pp_layers <- function(layers) {
     spike_colors <- c("Posterior" = "#E69F00", "Prior" = "#56B4E9")
-    x_dom_sp <- range(xv, na.rm = TRUE)
-    x_sc_sp <- jaspGraphsNg::vl_scale(domain = as.numeric(x_dom_sp), zero = FALSE, nice = FALSE)
-    patch_spike_layers <- function(layers) {
-      out_layers <- list()
-      for (i in seq_along(layers)) {
-        ly <- layers[[i]]
-        if (!is.null(ly$encoding$x) && is.null(ly$encoding$x$value)) {
-          ly$encoding$x$scale <- x_sc_sp
-        }
+    out_layers <- list()
+    for (i in seq_along(layers)) {
+      ly <- layers[[i]]
+      if (!is.null(ly$encoding$x) && is.null(ly$encoding$x$value)) {
+        ly$encoding$x$scale <- x_sc_pp
+        ly$encoding$x$title <- x_label
+        ly$encoding$x$axis  <- x_ax_pp
+      }
+      if (has_spikes) {
         is_spike_rule <- identical(ly$mark$type, "rule") && !is.null(ly$encoding$color) && identical(ly$encoding$color$field, "curve")
         is_spike_pt   <- identical(ly$mark$type, "point") && !is.null(ly$encoding$color) && identical(ly$encoding$color$field, "curve")
         if (is_spike_rule || is_spike_pt) {
@@ -1355,22 +1496,44 @@ ma_plot_prior_posterior <- function(x,
             next
           }
         }
-        out_layers[[length(out_layers) + 1L]] <- ly
       }
-      out_layers
+      out_layers[[length(out_layers) + 1L]] <- ly
     }
-    if (!is.null(unclass(spec)$vconcat) && length(spec$vconcat) >= 2L && !is.null(spec$vconcat[[2L]]$layer)) {
-      spec$vconcat[[2L]]$layer <- patch_spike_layers(spec$vconcat[[2L]]$layer)
-    } else if (!is.null(spec$layer)) {
-      spec$layer <- patch_spike_layers(spec$layer)
-    }
+    out_layers
   }
-  # When bf10=NULL emits a text-only vconcat header, hoist child curve legend to top level.
-  if (!is.null(unclass(spec)$vconcat)) {
+
+  if (!is.null(unclass(spec)$vconcat) && length(spec$vconcat) >= 2L && !is.null(spec$vconcat[[2L]]$layer)) {
+    spec$vconcat[[2L]]$layer <- patch_pp_layers(spec$vconcat[[2L]]$layer)
+    spec <- spec |>
+      jaspGraphsNg::vl_resolve_scale(color = "shared", strokeDash = "shared") |>
+      jaspGraphsNg::vl_resolve_legend(color = "shared", strokeDash = "shared")
+  } else if (!is.null(spec$layer)) {
+    spec$layer <- patch_pp_layers(spec$layer)
     spec <- spec |>
       jaspGraphsNg::vl_resolve_scale(color = "shared", strokeDash = "shared") |>
       jaspGraphsNg::vl_resolve_legend(color = "shared", strokeDash = "shared")
   }
-  if (!is.null(title) && nzchar(title)) spec <- jaspGraphsNg::vl_properties(spec, title = title)
+
+  has_title <- !is.null(title) && nzchar(title)
+  if (has_title && !is.null(subtitle_txt) && nzchar(subtitle_txt)) {
+    spec <- jaspGraphsNg::vl_properties(
+      spec,
+      title = list(
+        text            = as.character(title)[1L],
+        subtitle        = subtitle_txt,
+        anchor          = "start",
+        frame           = "group",
+        subtitlePadding = 4L,
+        offset          = 10L
+      )
+    )
+  } else if (has_title) {
+    spec <- jaspGraphsNg::vl_properties(spec, title = title)
+  } else if (!is.null(subtitle_txt) && nzchar(subtitle_txt)) {
+    spec <- jaspGraphsNg::vl_properties(
+      spec,
+      title = list(text = subtitle_txt, anchor = "start", frame = "group", offset = 10L)
+    )
+  }
   spec
 }

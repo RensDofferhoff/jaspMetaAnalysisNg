@@ -962,6 +962,24 @@ nma_metareg_step <- jaspNg::jasp_step(cache = "auto") %jasp%
 
 # ── 3. Native Vega-Lite v6 NMA Plot Builders (Zero ggplot2!) ──────────────────
 
+# Extended colorblind-accessible categorical palette (>= 12 distinct Light/Dark-safe hues)
+.nma_categorical_palette <- function(n) {
+  base_pal <- c(
+    "#E69F00", "#56B4E9", "#009E73", "#F0E442",
+    "#0072B2", "#D55E00", "#CC79A7", "#8C8C8C",
+    "#8E6BC9", "#B5BD2B", "#C46D5E", "#20B2AA"
+  )
+  n_eff <- max(1L, as.integer(n))
+  if (n_eff <= length(base_pal)) return(base_pal[seq_len(n_eff)])
+  n_rem <- n_eff - length(base_pal)
+  extra <- grDevices::hcl(
+    h = seq(15, 375, length.out = n_rem + 1L)[seq_len(n_rem)],
+    c = 65,
+    l = 60
+  )
+  c(base_pal, extra)
+}
+
 .nma_plot_network_vl6 <- function(fit, graph_res, opts, title = "Network Plot") {
   trts <- fit$trts
   nd_mat <- graph_res$nodes
@@ -1009,35 +1027,50 @@ nma_metareg_step <- jaspNg::jasp_step(cache = "auto") %jasp%
   w_mat[!is.finite(w_mat)] <- 2
   w_mat[w_mat < 1 & w_mat > 0] <- 1
 
-  edges <- data.frame(
-    from        = as.character(ed_mat$treat1),
-    to          = as.character(ed_mat$treat2),
-    studies     = as.integer(ed_mat$n.stud),
-    width       = pmax(1, as.numeric(opts$network_plot_size_edges %||% 1) *
-                         w_mat[cbind(as.character(ed_mat$treat1), as.character(ed_mat$treat2))]),
-    studies_str = as.character(as.integer(ed_mat$n.stud)),
-    stringsAsFactors = FALSE
-  )
+  i_from <- match(as.character(ed_mat$treat1), nodes$id)
+  i_to   <- match(as.character(ed_mat$treat2), nodes$id)
+  e_ok   <- !is.na(i_from) & !is.na(i_to) & (i_from != i_to)
 
+  edges <- if (any(e_ok)) {
+    ef <- as.character(ed_mat$treat1)[e_ok]
+    et <- as.character(ed_mat$treat2)[e_ok]
+    data.frame(
+      from        = ef,
+      to          = et,
+      x1          = nodes$x[i_from[e_ok]],
+      y1          = nodes$y[i_from[e_ok]],
+      x2          = nodes$x[i_to[e_ok]],
+      y2          = nodes$y[i_to[e_ok]],
+      studies     = as.integer(ed_mat$n.stud[e_ok]),
+      width       = pmax(1, as.numeric(opts$network_plot_size_edges %||% 1) * w_mat[cbind(ef, et)]),
+      studies_str = as.character(as.integer(ed_mat$n.stud[e_ok])),
+      stringsAsFactors = FALSE
+    )
+  } else {
+    data.frame()
+  }
+
+  width_px  <- 500.0
+  height_px <- 460.0
   span <- max(0.5, diff(range(nodes$x)), diff(range(nodes$y)))
-  xlim <- range(nodes$x) + c(-0.26 * span, 0.26 * span)
-  ylim <- range(nodes$y) + c(-0.22 * span, 0.30 * span)
+  xlim <- range(nodes$x) + c(-0.38 * span, 0.38 * span)
+  ylim <- range(nodes$y) + c(-0.34 * span, 0.34 * span)
+  x_span <- max(1e-6, diff(xlim))
+  y_span <- max(1e-6, diff(ylim))
 
-  spec <- jaspGraphsNg::jg_node_edge_graph(
-    nodes_df    = nodes,
-    edges_df    = edges,
-    directed    = FALSE,
-    node_label  = "treatment",
-    node_size   = if (has_var_size) "size" else NULL,
-    edge_weight = "width",
-    edge_label  = if (isTRUE(opts$network_plot_number_of_studies)) "studies_str" else NULL,
-    x_domain    = xlim,
-    y_domain    = ylim,
-    width       = 480L,
-    height      = 440L
-  )
+  x_sc <- jaspGraphsNg::vl_scale(domain = as.numeric(xlim), zero = FALSE, nice = FALSE)
+  y_sc <- jaspGraphsNg::vl_scale(domain = as.numeric(ylim), zero = FALSE, nice = FALSE)
+  x_enc_n <- jaspGraphsNg::vl_q("x", axis = NULL, scale = x_sc)
+  y_enc_n <- jaspGraphsNg::vl_q("y", axis = NULL, scale = y_sc)
 
-  # Optional multi-arm study polygon outlines prepended underneath nodes & edges
+  txt_scale <- max(0.6, min(2.0, as.numeric(opts$network_plot_size_text %||% 1.0)))
+  node_font <- round(11.0 * txt_scale, 1)
+  edge_font <- round(9.5 * txt_scale, 1)
+
+  layers <- list()
+  has_multi_arm <- FALSE
+
+  # 1. Optional multi-arm study polygon outlines underneath nodes & edges
   if (isTRUE(opts$network_plot_multi_arm_studies)) {
     ma_studs <- unique(as.character(fit$studies[fit$narms > 2L]))
     if (length(ma_studs) > 0L) {
@@ -1052,30 +1085,222 @@ nma_metareg_step <- jaspNg::jasp_step(cache = "auto") %jasp%
       })
       poly_df <- do.call(rbind, poly_list)
       m_lvls <- unique(poly_df$study)
-      poly_layer <- jaspGraphsNg::vl_chart(poly_df) |>
-        jaspGraphsNg::vl_mark_line(strokeWidth = 2.5, opacity = 0.55, strokeDash = c(4, 3), clip = TRUE) |>
+      has_multi_arm <- TRUE
+      layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(poly_df) |>
+        jaspGraphsNg::vl_mark_line(strokeWidth = 2.5, opacity = 0.60, strokeDash = c(4, 3), clip = TRUE) |>
         jaspGraphsNg::vl_encode(
-          x     = jaspGraphsNg::vl_q("x", axis = NULL, scale = jaspGraphsNg::vl_scale(domain = xlim, zero = FALSE, nice = FALSE)),
-          y     = jaspGraphsNg::vl_q("y", axis = NULL, scale = jaspGraphsNg::vl_scale(domain = ylim, zero = FALSE, nice = FALSE)),
+          x     = x_enc_n,
+          y     = y_enc_n,
           color = jaspGraphsNg::vl_n(
             "study",
             title  = "Multi-arm Study",
-            scale  = jaspGraphsNg::jg_discrete_color_scale(m_lvls, "colorblind"),
+            scale  = jaspGraphsNg::vl_scale(domain = m_lvls, range = .nma_categorical_palette(length(m_lvls))),
             legend = jaspGraphsNg::vl_legend(title = "Multi-arm Study", orient = "right")
           ),
           order = jaspGraphsNg::vl_q("seq_i")
         )
-      raw_spec <- unclass(spec)
-      pl_child <- unclass(poly_layer)
-      pl_child[["$schema"]] <- NULL
-      raw_spec$layer <- I(c(list(pl_child), unclass(raw_spec$layer)))
-      spec <- structure(raw_spec, class = "jasp_vl_spec") |>
-        jaspGraphsNg::vl_resolve_scale(color = "shared") |>
-        jaspGraphsNg::vl_resolve_legend(color = "shared")
     }
   }
 
-  jaspGraphsNg::vl_properties(spec, title = title)
+  # 2. Network edges
+  if (nrow(edges) > 0L) {
+    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(edges) |>
+      jaspGraphsNg::vl_mark_rule(opacity = 0.78, clip = TRUE) |>
+      jaspGraphsNg::vl_encode(
+        x           = jaspGraphsNg::vl_q("x1", axis = NULL, scale = x_sc),
+        x2          = jaspGraphsNg::vl_field("x2"),
+        y           = jaspGraphsNg::vl_q("y1", axis = NULL, scale = y_sc),
+        y2          = jaspGraphsNg::vl_field("y2"),
+        strokeWidth = jaspGraphsNg::vl_q("width", scale = jaspGraphsNg::vl_scale(range = c(1.0, 4.5)), legend = NULL),
+        tooltip     = list(
+          jaspGraphsNg::vl_tooltip("from:N", title = "From"),
+          jaspGraphsNg::vl_tooltip("to:N", title = "To"),
+          jaspGraphsNg::vl_tooltip("studies:Q", title = "Studies")
+        )
+      )
+  }
+
+  # 3. Nodes (drawn above edges, below edge count pills / radial labels)
+  node_mark <- if (has_var_size) {
+    jaspGraphsNg::vl_mark_point(jaspGraphsNg::vl_chart(nodes), filled = TRUE, strokeWidth = 1.5, opacity = 0.95, clip = TRUE)
+  } else {
+    jaspGraphsNg::vl_mark_point(jaspGraphsNg::vl_chart(nodes), filled = TRUE, size = 380, strokeWidth = 1.5, opacity = 0.95, clip = TRUE)
+  }
+  node_enc <- list(
+    x       = x_enc_n,
+    y       = y_enc_n,
+    tooltip = list(
+      jaspGraphsNg::vl_tooltip("treatment:N", title = "Treatment"),
+      jaspGraphsNg::vl_tooltip("studies:Q", title = "Studies")
+    )
+  )
+  if (has_var_size) {
+    node_enc$size <- jaspGraphsNg::vl_q(
+      "size",
+      title  = "Size",
+      scale  = jaspGraphsNg::vl_scale(range = c(160, 800)),
+      legend = jaspGraphsNg::vl_legend(title = "Size")
+    )
+  }
+  layers[[length(layers) + 1L]] <- do.call(jaspGraphsNg::vl_encode, c(list(node_mark), node_enc))
+
+  # 4. Edge count badges (clean high-contrast pill background behind count numbers, collision-avoided)
+  if (nrow(edges) > 0L && isTRUE(opts$network_plot_number_of_studies)) {
+    to_px_x <- function(xv) (xv - xlim[1L]) / x_span * width_px
+    to_px_y <- function(yv) (ylim[2L] - yv) / y_span * height_px
+    node_px_x <- to_px_x(nodes$x)
+    node_px_y <- to_px_y(nodes$y)
+
+    # Order longest edges first so crowded short chords adapt cleanly around them
+    e_len_px <- sqrt((to_px_x(edges$x2) - to_px_x(edges$x1))^2 + (to_px_y(edges$y2) - to_px_y(edges$y1))^2)
+    ord_e <- order(e_len_px, decreasing = TRUE)
+    t_cands <- c(0.50, 0.42, 0.58, 0.35, 0.65, 0.28, 0.72)
+
+    mx_out <- numeric(nrow(edges))
+    my_out <- numeric(nrow(edges))
+    placed_px <- list()
+
+    for (k in ord_e) {
+      best_score <- -Inf
+      best_x <- 0.5 * (edges$x1[k] + edges$x2[k])
+      best_y <- 0.5 * (edges$y1[k] + edges$y2[k])
+      for (tc in t_cands) {
+        cx <- (1.0 - tc) * edges$x1[k] + tc * edges$x2[k]
+        cy <- (1.0 - tc) * edges$y1[k] + tc * edges$y2[k]
+        px <- to_px_x(cx); py <- to_px_y(cy)
+        d_node <- min(sqrt((px - node_px_x)^2 + (py - node_px_y)^2))
+        d_prev <- if (length(placed_px) > 0L) {
+          min(vapply(placed_px, function(pp) sqrt((px - pp[1L])^2 + (py - pp[2L])^2), numeric(1L)))
+        } else {
+          999.0
+        }
+        # Strongly reward clearing all nodes (>= 32px) and all previous pills (>= 22px), slightly prefer midpoint
+        score <- min(d_node, 34.0) * 2.5 + min(d_prev, 24.0) * 3.0 - abs(tc - 0.5) * 18.0
+        if (score > best_score) {
+          best_score <- score
+          best_x <- cx; best_y <- cy
+        }
+        if (d_node >= 32.0 && d_prev >= 22.0 && tc == 0.50) break
+      }
+      mx_out[k] <- best_x
+      my_out[k] <- best_y
+      placed_px[[length(placed_px) + 1L]] <- c(to_px_x(best_x), to_px_y(best_y))
+    }
+
+    el_df <- data.frame(
+      mx       = mx_out,
+      my       = my_out,
+      edge_lbl = edges$studies_str,
+      pill_sz  = ifelse(nchar(edges$studies_str) >= 2L, 280, 210),
+      stringsAsFactors = FALSE
+    )
+    pill_bg <- jaspGraphsNg::vl_chart(el_df) |>
+      jaspGraphsNg::vl_mark_point(
+        shape       = "circle",
+        filled      = TRUE,
+        fill        = "#edf2f7",
+        stroke      = "#64748b",
+        strokeWidth = 0.9,
+        opacity     = 0.96,
+        clip        = TRUE
+      ) |>
+      jaspGraphsNg::vl_encode(
+        x    = jaspGraphsNg::vl_q("mx", axis = NULL, scale = x_sc),
+        y    = jaspGraphsNg::vl_q("my", axis = NULL, scale = y_sc),
+        size = jaspGraphsNg::vl_q("pill_sz", scale = NULL, legend = NULL)
+      )
+    pill_txt <- jaspGraphsNg::vl_chart(el_df) |>
+      jaspGraphsNg::vl_mark_text(
+        fontSize   = edge_font,
+        fontWeight = "bold",
+        color      = "#1f2937",
+        align      = "center",
+        baseline   = "middle",
+        clip       = TRUE
+      ) |>
+      jaspGraphsNg::vl_encode(
+        x    = jaspGraphsNg::vl_q("mx", axis = NULL, scale = x_sc),
+        y    = jaspGraphsNg::vl_q("my", axis = NULL, scale = y_sc),
+        text = jaspGraphsNg::vl_text("edge_lbl")
+      )
+    # Dedicated sub-layer keeps dark badge text crisp on the light pill in Dark mode without affecting node labels
+    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_layer(pill_bg, pill_txt)
+  }
+
+  # 5. Radial outward node labels (placed outside the ring so labels never sit on top of crossing edges)
+  cx_n <- mean(nodes$x)
+  cy_n <- mean(nodes$y)
+  node_areas_est <- if (has_var_size) {
+    sr <- range(nodes$size, na.rm = TRUE)
+    if (diff(sr) > 0) 160 + (800 - 160) * (nodes$size - sr[1L]) / diff(sr) else rep(380, nrow(nodes))
+  } else {
+    rep(380, nrow(nodes))
+  }
+  node_rad_px <- sqrt(node_areas_est / pi)
+
+  lx <- numeric(nrow(nodes))
+  ly <- numeric(nrow(nodes))
+  quad <- character(nrow(nodes))
+  for (i in seq_len(nrow(nodes))) {
+    dx_px <- (nodes$x[i] - cx_n) / x_span * width_px
+    dy_px <- -(nodes$y[i] - cy_n) / y_span * height_px
+    r_px  <- sqrt(dx_px^2 + dy_px^2)
+    if (r_px > 1e-6) {
+      ux <- dx_px / r_px
+      uy <- dy_px / r_px
+    } else {
+      ux <- 0.0; uy <- -1.0
+    }
+    off_px <- node_rad_px[i] + 7.5
+    lx[i] <- nodes$x[i] + (ux * off_px) / width_px * x_span
+    ly[i] <- nodes$y[i] - (uy * off_px) / height_px * y_span
+    quad[i] <- if (ux > 0.35) "right" else if (ux < -0.35) "left" else if (uy <= 0) "top" else "bottom"
+  }
+  lbl_nodes <- data.frame(
+    lx    = lx,
+    ly    = ly,
+    label = nodes$treatment,
+    quad  = quad,
+    stringsAsFactors = FALSE
+  )
+  quad_cfg <- list(
+    right  = list(align = "left",   baseline = "middle"),
+    left   = list(align = "right",  baseline = "middle"),
+    top    = list(align = "center", baseline = "bottom"),
+    bottom = list(align = "center", baseline = "top")
+  )
+  for (q_nm in names(quad_cfg)) {
+    sub_l <- lbl_nodes[lbl_nodes$quad == q_nm, , drop = FALSE]
+    if (nrow(sub_l) == 0L) next
+    cfg <- quad_cfg[[q_nm]]
+    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(sub_l) |>
+      jaspGraphsNg::vl_mark_text(
+        fontSize   = node_font,
+        fontWeight = "bold",
+        align      = cfg$align,
+        baseline   = cfg$baseline,
+        clip       = FALSE
+      ) |>
+      jaspGraphsNg::vl_encode(
+        x    = jaspGraphsNg::vl_q("lx", axis = NULL, scale = x_sc),
+        y    = jaspGraphsNg::vl_q("ly", axis = NULL, scale = y_sc),
+        text = jaspGraphsNg::vl_text("label")
+      )
+  }
+
+  spec <- jaspGraphsNg::vl_layer(layers) |>
+    jaspGraphsNg::vl_properties(
+      width  = as.integer(width_px),
+      height = as.integer(height_px),
+      title  = title,
+      view   = list(stroke = NULL)
+    )
+  if (has_multi_arm) {
+    spec <- spec |>
+      jaspGraphsNg::vl_resolve_scale(color = "shared") |>
+      jaspGraphsNg::vl_resolve_legend(color = "shared")
+  }
+  spec
 }
 
 .nma_plot_rankogram_vl6 <- function(rankogram, cumulative = FALSE, title = "Rankogram") {
@@ -1092,56 +1317,108 @@ nma_metareg_step <- jaspNg::jasp_step(cache = "auto") %jasp%
     stringsAsFactors = FALSE
   )
 
+  pal_vec <- .nma_categorical_palette(n_trts)
+  col_scale <- jaspGraphsNg::vl_scale(domain = trts, range = pal_vec)
   col_enc <- jaspGraphsNg::vl_n(
     "treatment",
     title  = "Treatment",
     sort   = I(trts),
-    scale  = jaspGraphsNg::jg_discrete_color_scale(trts, "colorblind"),
+    scale  = col_scale,
     legend = jaspGraphsNg::vl_legend(title = "Treatment", orient = "right")
   )
 
   if (isTRUE(cumulative)) {
-    return(
-      jaspGraphsNg::jg_curve_with_bands(
-        df          = df,
-        x           = "rank",
-        y           = "probability",
-        group       = "treatment",
-        points_df   = df,
-        x_label     = "Rank",
-        y_label     = "Cumulative Probability",
-        group_label = "Treatment",
-        group_order = trts,
-        x_scale     = jaspGraphsNg::vl_scale(domain = c(1, n_ranks)),
-        y_scale     = jaspGraphsNg::vl_scale(domain = c(0, 1)),
-        width       = 480L,
-        height      = 340L
-      ) |> jaspGraphsNg::vl_properties(title = title)
+    spec <- jaspGraphsNg::jg_curve_with_bands(
+      df          = df,
+      x           = "rank",
+      y           = "probability",
+      group       = "treatment",
+      points_df   = df,
+      x_label     = "Rank",
+      y_label     = "Cumulative Probability",
+      group_label = "Treatment",
+      group_order = trts,
+      x_scale     = jaspGraphsNg::vl_scale(domain = c(1, n_ranks)),
+      y_scale     = jaspGraphsNg::vl_scale(domain = c(0, 1)),
+      width       = 480L,
+      height      = 340L
     )
+    if (!is.null(spec$layer)) {
+      for (i in seq_along(spec$layer)) {
+        if (!is.null(spec$layer[[i]]$encoding$color)) {
+          spec$layer[[i]]$encoding$color$scale <- col_scale
+        }
+      }
+    }
+    return(jaspGraphsNg::vl_properties(spec, title = title))
   }
 
-  # Non-cumulative rankogram: clean faceted bar chart per treatment with shared color legend
+  # Non-cumulative rankogram: compact Vega-Lite v6 `concat` grid (no orphaned axes on empty cells!)
   y_max <- min(1, max(0.2, ceiling(max(df$probability, na.rm = TRUE) * 10) / 10))
-  base <- jaspGraphsNg::vl_chart(df) |>
-    jaspGraphsNg::vl_mark_bar(clip = TRUE) |>
-    jaspGraphsNg::vl_encode(
-      x     = jaspGraphsNg::vl_o("rank", title = "Rank"),
-      y     = jaspGraphsNg::vl_q("probability", title = "Probability", scale = jaspGraphsNg::vl_scale(domain = c(0, y_max))),
-      color = col_enc,
-      tooltip = list(
-        jaspGraphsNg::vl_tooltip("treatment:N", title = "Treatment"),
-        jaspGraphsNg::vl_tooltip("rank:O", title = "Rank"),
-        jaspGraphsNg::vl_tooltip("probability:Q", title = "Probability", format = ".3f")
-      )
-    ) |>
-    jaspGraphsNg::vl_properties(width = 165L, height = 115L)
+  n_cols <- if (n_trts <= 3L) n_trts else if (n_trts == 4L) 2L else if (n_trts <= 6L) 3L else 4L
+  rank_dom <- seq_len(n_ranks)
 
-  jaspGraphsNg::vl_facet(
-    base,
-    facet   = jaspGraphsNg::vl_n("treatment", title = NULL, sort = I(trts)),
-    columns = min(3L, n_trts)
+  panels <- lapply(seq_len(n_trts), function(i) {
+    tr <- trts[i]
+    df_i <- df[df$treatment == tr, , drop = FALSE]
+    is_left_col   <- ((i - 1L) %% n_cols) == 0L
+    is_col_bottom <- (i + n_cols) > n_trts
+
+    x_enc_i <- if (is_col_bottom) {
+      jaspGraphsNg::vl_o("rank", title = "Rank", scale = jaspGraphsNg::vl_scale(domain = rank_dom))
+    } else {
+      jaspGraphsNg::vl_o("rank", title = NULL, scale = jaspGraphsNg::vl_scale(domain = rank_dom), axis = NULL)
+    }
+    y_enc_i <- if (is_left_col) {
+      jaspGraphsNg::vl_q(
+        "probability",
+        title = "Probability",
+        scale = jaspGraphsNg::vl_scale(domain = c(0, y_max)),
+        axis  = jaspGraphsNg::vl_axis(tickCount = 5L)
+      )
+    } else {
+      jaspGraphsNg::vl_q(
+        "probability",
+        title = NULL,
+        scale = jaspGraphsNg::vl_scale(domain = c(0, y_max)),
+        axis  = NULL
+      )
+    }
+
+    p <- jaspGraphsNg::vl_chart(df_i) |>
+      jaspGraphsNg::vl_mark_bar(clip = TRUE) |>
+      jaspGraphsNg::vl_encode(
+        x     = x_enc_i,
+        y     = y_enc_i,
+        color = col_enc,
+        tooltip = list(
+          jaspGraphsNg::vl_tooltip("treatment:N", title = "Treatment"),
+          jaspGraphsNg::vl_tooltip("rank:O", title = "Rank"),
+          jaspGraphsNg::vl_tooltip("probability:Q", title = "Probability", format = ".3f")
+        )
+      ) |>
+      jaspGraphsNg::vl_properties(
+        width  = 145L,
+        height = 115L,
+        title  = list(text = tr, fontSize = 12L, fontWeight = "normal")
+      )
+    child <- unclass(p)
+    child[["$schema"]] <- NULL
+    child
+  })
+
+  structure(
+    list(
+      `$schema` = "https://vega.github.io/schema/vega-lite/v6.json",
+      concat    = I(unname(panels)),
+      columns   = as.integer(n_cols),
+      spacing   = 14L,
+      title     = title
+    ),
+    class = "jasp_vl_spec"
   ) |>
-    jaspGraphsNg::vl_properties(title = title)
+    jaspGraphsNg::vl_resolve_scale(color = "shared") |>
+    jaspGraphsNg::vl_resolve_legend(color = "shared")
 }
 
 .nma_plot_netheat_vl6 <- function(heat_res, title = "Net Heat Plot") {
@@ -1164,8 +1441,9 @@ nma_metareg_step <- jaspNg::jasp_step(cache = "auto") %jasp%
   )
 
   x_enc <- jaspGraphsNg::vl_n("col_des", title = "Detached Design", sort = I(lbls),
-                              axis = jaspGraphsNg::vl_axis(orient = "top", labelAngle = -45))
-  y_enc <- jaspGraphsNg::vl_n("row_des", title = "Design", sort = I(lbls))
+                              axis = jaspGraphsNg::vl_axis(orient = "top", labelAngle = -45, labelLimit = 0L))
+  y_enc <- jaspGraphsNg::vl_n("row_des", title = "Design", sort = I(lbls),
+                              axis = jaspGraphsNg::vl_axis(labelLimit = 0L))
 
   tiles <- jaspGraphsNg::vl_chart(df) |>
     jaspGraphsNg::vl_mark_rect(clip = TRUE) |>
@@ -1186,12 +1464,22 @@ nma_metareg_step <- jaspNg::jasp_step(cache = "auto") %jasp%
       )
     )
 
-  # Contribution squares scaled by hat matrix entry
+  # Contribution squares scaled by hat matrix entry with high-contrast stroke/fill
+  # (theme-safe contrast against near-zero light tiles in both Light and Dark modes)
   sq_df <- df[is.finite(df$contrib) & df$contrib > 0.01, , drop = FALSE]
   layers <- list(tiles)
   if (nrow(sq_df) > 0L) {
     layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(sq_df) |>
-      jaspGraphsNg::vl_mark_point(shape = "square", filled = TRUE, opacity = 0.28, color = "#333333", clip = TRUE) |>
+      jaspGraphsNg::vl_mark_point(
+        shape         = "square",
+        filled        = TRUE,
+        fill          = "#737373",
+        fillOpacity   = 0.72,
+        stroke        = "#262626",
+        strokeWidth   = 0.9,
+        strokeOpacity = 0.85,
+        clip          = TRUE
+      ) |>
       jaspGraphsNg::vl_encode(
         x    = x_enc,
         y    = y_enc,

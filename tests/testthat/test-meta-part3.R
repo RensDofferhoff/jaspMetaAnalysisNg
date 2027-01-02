@@ -453,6 +453,12 @@ testthat::test_that("Layer 1.3: RobustBayesianMetaAnalysis (RoBMA 5.0.0 PSMA + P
   testthat::expect_false(is.null(.p3_find_table(doc, "weight_function")))
   testthat::expect_false(is.null(.p3_find_table(doc, "pet_peese")))
 
+  # P1 Wave 8: RoBMA PET-PEESE plot uses tickCount = 6 and flush-aligned title
+  pp_pp_node <- Filter(function(it) identical(it$id, "prior_posterior_plots/p_pp_petpeese_full"), .p3_vl_specs$items)[[1L]]
+  testthat::expect_equal(as.integer(pp_pp_node$spec$layer[[2L]]$encoding$x$axis$tickCount), 6L)
+  testthat::expect_identical(pp_pp_node$spec$title$anchor, "start")
+  testthat::expect_identical(pp_pp_node$spec$title$frame, "group")
+
   # Custom publication bias priors
   res_cust <- jaspNg::jasp_test_run(
     ctx$env$meta_analysis_robust_bayesian_meta_analysis,
@@ -947,7 +953,7 @@ testthat::test_that("Layer 3: D11 _end tokens + QML envelopes leak 0 tokens acro
 })
 
 testthat::test_that("Layer 3: ALL emitted Part 3 Vega-Lite v6 plots compile with 0 errors, 0 warnings, and legends present", {
-  # Also assert P1 BiBMA prior_spike x-domain padding & clean legend without spike glyph collision
+  # Also assert P1 BiBMA prior_spike x-domain padding, tickCount = 6, flush title/subtitle, & PEMA round x-ticks
   ctx3 <- .get_part3_env()
   x_sp <- seq(-1.4, 0.18, length.out = 100L)
   sp_bibma <- jaspGraphsNg::vl_spec(ctx3$env$ma_plot_prior_posterior(
@@ -957,9 +963,15 @@ testthat::test_that("Layer 3: ALL emitted Part 3 Vega-Lite v6 plots compile with
     x_label = "Pooled Effect", title = "Pooled Effect",
     prior_spike = list(x = 0, y = 0.5)
   ))
-  main_ly <- sp_bibma$vconcat[[2L]]$layer
+  testthat::expect_null(sp_bibma$vconcat)
+  testthat::expect_identical(sp_bibma$title$text, "Pooled Effect")
+  testthat::expect_true(grepl("mean = -0.672", sp_bibma$title$subtitle, fixed = TRUE))
+  testthat::expect_identical(sp_bibma$title$anchor, "start")
+  testthat::expect_identical(sp_bibma$title$frame, "group")
+  main_ly <- sp_bibma$layer
   x_dom <- as.numeric(unlist(main_ly[[1L]]$encoding$x$scale$domain))
   testthat::expect_gt(x_dom[2L], 0.05)
+  testthat::expect_equal(as.integer(main_ly[[1L]]$encoding$x$axis$tickCount), 6L)
   # Spike rule/point layers must NOT encode color on the shared curve legend
   spike_pts <- Filter(function(ly) identical(ly$mark$type, "point") && identical(ly$mark$color, "#56B4E9"), main_ly)
   testthat::expect_equal(length(spike_pts), 1L)
@@ -967,6 +979,19 @@ testthat::test_that("Layer 3: ALL emitted Part 3 Vega-Lite v6 plots compile with
   testthat::expect_false(isTRUE(spike_pts[[1L]]$mark$clip))
   .p3_vl_specs$items[[length(.p3_vl_specs$items) + 1L]] <- list(
     analysis = "P1_BiBMA", id = "p_pp_spike", spec = sp_bibma, expect_legend = TRUE
+  )
+
+  # P1 Wave 8: PEMA marginal posterior uses clean round 0.1-multiple x-ticks (never 0.05, 0.15, ...)
+  x_pema <- seq(0.0838, 0.7246, length.out = 180L)
+  sp_pema <- jaspGraphsNg::vl_spec(ctx3$env$ma_plot_prior_posterior(
+    x = x_pema, prior_density = NULL, posterior_density = stats::dnorm(x_pema, 0.40, 0.08),
+    point_est = 0.40, ci_lb = 0.23, ci_ub = 0.56,
+    x_label = "Intercept", title = "Posterior: Intercept"
+  ))
+  pema_ticks <- as.numeric(unlist(sp_pema$layer[[1L]]$encoding$x$axis$values))
+  testthat::expect_true(all(abs(pema_ticks * 10 - round(pema_ticks * 10)) < 1e-9))
+  .p3_vl_specs$items[[length(.p3_vl_specs$items) + 1L]] <- list(
+    analysis = "P1_PEMA", id = "p_post_intercept", spec = sp_pema, expect_legend = FALSE
   )
 
   items <- .p3_vl_specs$items

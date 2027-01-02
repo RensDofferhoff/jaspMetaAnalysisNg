@@ -260,6 +260,29 @@ testthat::test_that("1. SelectionModels: 3PSM/4PSM metafor::selmodel & weightr p
   wr <- suppressWarnings(weightr::weightfunct(effect = -d$`Log Odds [BCG]`, v = d$vi, steps = c(0.025, 1)))
   testthat::expect_equal(pooled_row$est, -as.numeric(wr$adj_est[2L]), tolerance = 1e-2)
 
+  # P1 Wave 8: Profile likelihood vertical MLE rule clamped within y-domain + enclosing x-domain covering all points
+  prof_d2 <- res$node("p_prof_full_dataset_delta2")$spec
+  testthat::expect_false(is.null(prof_d2))
+  vl_rule <- prof_d2$layer[[1L]]
+  testthat::expect_identical(vl_rule$mark$type, "rule")
+  testthat::expect_true(isTRUE(vl_rule$mark$clip))
+  testthat::expect_identical(vl_rule$encoding$y$field, "y0")
+  testthat::expect_identical(vl_rule$encoding$y2$field, "y1")
+  x_dom_p <- as.numeric(unlist(prof_d2$layer[[2L]]$encoding$x$scale$domain))
+  y_dom_p <- as.numeric(unlist(prof_d2$layer[[2L]]$encoding$y$scale$domain))
+  prof_pts <- prof_d2$layer[[2L]]$data$values
+  px_vals <- if (is.data.frame(prof_pts)) as.numeric(prof_pts$x) else vapply(prof_pts, function(r) as.numeric(r$x), numeric(1L))
+  py_vals <- if (is.data.frame(prof_pts)) as.numeric(prof_pts$y) else vapply(prof_pts, function(r) as.numeric(r$y), numeric(1L))
+  testthat::expect_lte(x_dom_p[1L], min(px_vals))
+  testthat::expect_gte(x_dom_p[2L], max(px_vals))
+  testthat::expect_lte(y_dom_p[1L], min(py_vals))
+  testthat::expect_gte(y_dom_p[2L], max(py_vals))
+  vl_vals <- vl_rule$data$values
+  vl_y0 <- if (is.data.frame(vl_vals)) as.numeric(vl_vals$y0[1L]) else as.numeric(vl_vals[[1L]]$y0)
+  vl_y1 <- if (is.data.frame(vl_vals)) as.numeric(vl_vals$y1[1L]) else as.numeric(vl_vals[[1L]]$y1)
+  testthat::expect_gte(vl_y0, y_dom_p[1L] - 1e-9)
+  testthat::expect_lte(vl_y1, y_dom_p[2L] + 1e-9)
+
   # Layer 2 CAS warm hit: toggle rescale x-axis (should reuse selmodel + profile + tau CI steps!)
   opts_3psm2 <- opts_3psm
   opts_3psm2$weightFunctionPlotRescaleXAxis <- FALSE
@@ -496,6 +519,23 @@ testthat::test_that("3. MetaAnalyticSem: tssem1 & osmasem2 parity + pairwise com
   testthat::expect_equal(length(pc_tbl$rows), 1L)
   testthat::expect_equal(pc_tbl$rows[[1L]]$difDf, 1L)
 
+  # P1 Wave 8: MASEM path diagram has enlarged triangle-up arrowheads, perpendicular edge-label offsets,
+  # and high-contrast Manifest legend swatch (fill + stroke + symbolOpacity = 1)
+  pd_m1 <- res$node("m1_path_diagram")$spec
+  arr_ly <- Filter(function(ly) identical(ly$mark$type, "point") && identical(ly$mark$shape, "triangle-up"), pd_m1$layer)
+  testthat::expect_equal(length(arr_ly), 1L)
+  testthat::expect_gte(as.numeric(arr_ly[[1L]]$mark$size), 140)
+  testthat::expect_identical(arr_ly[[1L]]$encoding$angle$field, "angle")
+  node_ly <- Filter(function(ly) identical(ly$mark$type, "point") && !is.null(ly$encoding$fill) && !is.null(ly$encoding$stroke), pd_m1$layer)
+  testthat::expect_equal(length(node_ly), 1L)
+  testthat::expect_equal(as.numeric(node_ly[[1L]]$encoding$fill$legend$symbolOpacity), 1.0)
+  testthat::expect_gte(as.numeric(node_ly[[1L]]$encoding$fill$legend$symbolStrokeWidth), 2.0)
+  rule_ly <- Filter(function(ly) identical(ly$mark$type, "rule"), pd_m1$layer)[[1L]]
+  rv_df <- if (is.data.frame(rule_ly$data$values)) rule_ly$data$values else do.call(rbind, lapply(rule_ly$data$values, as.data.frame))
+  # Diagonal edge labels must be offset perpendicularly away from the line segment midpoint
+  mid_dist <- sqrt((rv_df$mx - 0.5 * (rv_df$x + rv_df$x2))^2 + (rv_df$my - 0.5 * (rv_df$y + rv_df$y2))^2)
+  testthat::expect_true(all(mid_dist > 0.08))
+
   # Layer 2 CAS warm hit: toggle layout to "circle" & turn off covariances -> all tssem1/osmasem2/fitIndices cached!
   opts_m2 <- opts_m
   opts_m2$pathDiagramLayout <- "circle"
@@ -688,6 +728,29 @@ testthat::test_that("5. ClassicalNetworkMetaAnalysis: contrast-based Senn2013 + 
   ok_ref_ns <- which(!is.na(ref_ns$direct.random$TE) & !is.na(ref_ns$indirect.random$TE))
   testthat::expect_equal(length(ns_rows), length(ok_ref_ns))
   testthat::expect_equal(ns_rows[[1L]]$estDirect, as.numeric(ref_ns$direct.random$TE[ok_ref_ns[1L]]), tolerance = 1e-10)
+
+  # P1 Wave 8: NMA rankogram (concat with 0 orphaned empty-cell axes + >=10 distinct colors),
+  # net heat (high-contrast inner square fill/stroke), and network plot (radial labels + count pills)
+  rk_spec <- res$node("rankogram_plot")$spec
+  testthat::expect_true(!is.null(rk_spec$concat) && is.null(rk_spec$facet))
+  testthat::expect_equal(length(rk_spec$concat), 10L)
+  rk_pal <- as.character(unlist(rk_spec$concat[[1L]]$encoding$color$scale$range))
+  testthat::expect_equal(length(unique(rk_pal)), 10L)
+
+  nh_spec <- res$node("net_heat_plot")$spec
+  nh_sq <- nh_spec$layer[[2L]]
+  testthat::expect_identical(nh_sq$mark$type, "point")
+  testthat::expect_false(is.null(nh_sq$mark$fill))
+  testthat::expect_false(is.null(nh_sq$mark$stroke))
+  testthat::expect_gte(as.numeric(nh_sq$mark$fillOpacity), 0.6)
+
+  net_spec <- res$node("network_plot")$spec
+  pill_sub <- Filter(function(ly) !is.null(ly$layer) && length(ly$layer) == 2L, net_spec$layer)
+  testthat::expect_equal(length(pill_sub), 1L)
+  testthat::expect_identical(pill_sub[[1L]]$layer[[1L]]$mark$type, "point")
+  testthat::expect_identical(pill_sub[[1L]]$layer[[2L]]$mark$type, "text")
+  txt_lys <- Filter(function(ly) identical(ly$mark$type, "text"), net_spec$layer)
+  testthat::expect_gte(length(txt_lys), 3L) # radial quadrant layers (left/right/top/bottom)
 
   # Layer 2 CAS warm hit: switch rankogram to cumulative + change leagueTableDecimals
   opts_nma2 <- opts_nma

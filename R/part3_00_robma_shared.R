@@ -1239,7 +1239,14 @@ p3_robma_fit_scope_step <- jaspNg::jasp_step(function(view, opts_plain, analysis
     stringsAsFactors = FALSE
   )
 
-  x_enc <- jaspGraphsNg::vl_q("x", title = "Standard Error", scale = jaspGraphsNg::vl_scale(zero = TRUE))
+  x_br  <- jaspGraphsNg::jg_pretty_breaks(0, max_se, n = 6L)
+  x_dom <- c(0, max(c(max_se, x_br)))
+  x_enc <- jaspGraphsNg::vl_q(
+    "x",
+    title = "Standard Error",
+    scale = jaspGraphsNg::vl_scale(domain = as.numeric(x_dom), zero = TRUE, nice = FALSE),
+    axis  = jaspGraphsNg::vl_axis(tickCount = 6L)
+  )
   y_enc <- jaspGraphsNg::vl_q("y", title = "Effect Size", scale = jaspGraphsNg::vl_scale(zero = FALSE))
 
   has_multi <- isTRUE(include_prior)
@@ -1248,7 +1255,7 @@ p3_robma_fit_scope_step <- jaspNg::jasp_step(function(view, opts_plain, analysis
       "series",
       title  = "Curve",
       scale  = jaspGraphsNg::jg_discrete_color_scale(c("Prior", "Posterior"), "colorblind"),
-      legend = jaspGraphsNg::vl_legend(title = "Curve", orient = "top")
+      legend = jaspGraphsNg::vl_legend(title = "Curve", orient = "right")
     )
   } else {
     NULL
@@ -1289,8 +1296,13 @@ p3_robma_fit_scope_step <- jaspNg::jasp_step(function(view, opts_plain, analysis
       )
   }
 
+  title_spec <- if (!is.null(title) && nzchar(title)) {
+    list(text = as.character(title)[1L], anchor = "start", frame = "group", offset = 10L)
+  } else {
+    NULL
+  }
   spec <- jaspGraphsNg::vl_layer(layers) |>
-    jaspGraphsNg::vl_properties(width = 480L, height = 340L, title = title)
+    jaspGraphsNg::vl_properties(width = 480L, height = 340L, title = title_spec)
   if (has_multi) {
     spec <- spec |>
       jaspGraphsNg::vl_resolve_scale(color = "shared") |>
